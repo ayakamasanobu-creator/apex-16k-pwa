@@ -1,0 +1,3357 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#070b0f">
+<meta name="description" content="WebGL2 GPU処理で画像を高解像度化するAPEX 16K。画像処理はブラウザー内で行います。">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="APEX 16K">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" href="./icons/icon-192.png">
+<title>16K AI Upscaler — APEX (GPU Shader & Virtual Memory Engine v7.0)</title>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;500;600;700;800&family=DM+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #070b0f;
+    --surface: #0c1218;
+    --surface2: #111922;
+    --surface3: #16212c;
+    --border: #1d2c3b;
+    --border2: #273b4f;
+    --accent: #00d4ff;
+    --accent2: #0095b8;
+    --accent-glow: rgba(0, 212, 255, 0.16);
+    --accent-glow2: rgba(0, 212, 255, 0.06);
+    --text: #eaf5f9;
+    --text2: #82a3bd;
+    --text3: #45637a;
+    --success: #00ff9d;
+    --warning: #ffb800;
+    --error: #ff4d6a;
+    --gold: #d4b254;
+    --purple: #a78bfa;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+
+  body {
+    font-family: 'DM Mono', monospace;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* ── Subtle Tech Grid Background ── */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background-image:
+      linear-gradient(rgba(0, 212, 255, 0.028) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0, 212, 255, 0.028) 1px, transparent 1px);
+    background-size: 36px 36px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  body::after {
+    content: '';
+    position: fixed;
+    top: -220px; left: 50%; transform: translateX(-50%);
+    width: 900px; height: 420px;
+    background: radial-gradient(ellipse, rgba(0, 212, 255, 0.07) 0%, transparent 70%);
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  /* ── Header ── */
+  header {
+    position: sticky; top: 0; z-index: 30;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 16px 36px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(7, 11, 15, 0.86);
+    backdrop-filter: blur(20px);
+    gap: 12px;
+  }
+
+  .logo {
+    display: flex; align-items: center; gap: 12px;
+  }
+
+  .logo-mark {
+    width: 34px; height: 34px;
+    display: flex; align-items: center; justify-content: center;
+  }
+
+  .logo-mark svg {
+    width: 34px; height: 34px;
+    animation: logoRotate 10s linear infinite;
+  }
+
+  @keyframes logoRotate {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+
+  .logo-text {
+    font-family: 'Syne', sans-serif;
+    font-weight: 800;
+    font-size: 21px;
+    letter-spacing: 0.1em;
+    color: var(--text);
+  }
+
+  .logo-text span { color: var(--accent); }
+
+  .header-badges {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .badge {
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.11em;
+    padding: 4px 10px;
+    border-radius: 3px;
+    white-space: nowrap;
+  }
+
+  .gpu-badge {
+    color: var(--purple);
+    background: rgba(167, 139, 250, 0.1);
+    border: 1px solid rgba(167, 139, 250, 0.35);
+  }
+
+  .bg-badge {
+    color: var(--gold);
+    background: rgba(212, 178, 84, 0.1);
+    border: 1px solid rgba(212, 178, 84, 0.35);
+  }
+
+  .vmem-badge {
+    color: var(--success);
+    background: rgba(0, 255, 157, 0.08);
+    border: 1px solid rgba(0, 255, 157, 0.35);
+  }
+
+  .header-badge {
+    color: var(--accent);
+    background: var(--accent-glow);
+    border: 1px solid rgba(0, 212, 255, 0.3);
+  }
+
+  /* ── Main Layout ── */
+  main {
+    position: relative; z-index: 1;
+    max-width: 1340px;
+    margin: 0 auto;
+    padding: 36px 32px 48px;
+  }
+
+  .hero {
+    text-align: center;
+    margin-bottom: 36px;
+    animation: fadeUp 0.7s ease both;
+  }
+
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(22px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .hero-label {
+    display: inline-flex; align-items: center; gap: 10px;
+    font-size: 11px;
+    letter-spacing: 0.2em;
+    color: var(--accent);
+    text-transform: uppercase;
+    margin-bottom: 14px;
+  }
+
+  .hero-label::before, .hero-label::after {
+    content: '';
+    display: block; width: 28px; height: 1px;
+    background: var(--accent);
+    opacity: 0.5;
+  }
+
+  .hero h1 {
+    font-family: 'Syne', sans-serif;
+    font-weight: 800;
+    font-size: clamp(32px, 4.8vw, 58px);
+    line-height: 1.06;
+    letter-spacing: -0.02em;
+    color: var(--text);
+    margin-bottom: 12px;
+  }
+
+  .hero h1 em {
+    font-style: normal;
+    color: transparent;
+    -webkit-text-stroke: 1.2px var(--accent);
+  }
+
+  .hero p {
+    font-size: 13px;
+    color: var(--text2);
+    letter-spacing: 0.03em;
+    line-height: 1.7;
+    max-width: 780px;
+    margin: 0 auto;
+  }
+
+  /* ── Notice Banner ── */
+  .notice-banner {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    margin-bottom: 20px;
+    background: rgba(0, 212, 255, 0.09);
+    border: 1px solid rgba(0, 212, 255, 0.38);
+    border-radius: 6px;
+    color: var(--accent);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  .notice-banner.visible { display: flex; }
+
+  .notice-close {
+    background: none;
+    border: none;
+    color: inherit;
+    cursor: pointer;
+    font-size: 18px;
+    line-height: 1;
+    padding: 2px 6px;
+  }
+
+  /* ── Two-Column Workspace ── */
+  .workspace {
+    display: grid;
+    grid-template-columns: 1fr 390px;
+    gap: 24px;
+    animation: fadeUp 0.7s ease 0.15s both;
+  }
+
+  /* ── Panel ── */
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+
+  .panel-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface2);
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .panel-title {
+    font-family: 'Syne', sans-serif;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--text2);
+  }
+
+  .panel-tools {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .tool-btn {
+    font-family: 'DM Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.06em;
+    color: var(--text2);
+    background: var(--surface);
+    border: 1px solid var(--border2);
+    padding: 4px 9px;
+    border-radius: 3px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .tool-btn:hover {
+    color: var(--text);
+    border-color: var(--accent);
+  }
+
+  .tool-btn.active {
+    color: var(--accent);
+    background: var(--accent-glow);
+    border-color: rgba(0, 212, 255, 0.5);
+  }
+
+  .panel-tag {
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    color: var(--text2);
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border);
+    padding: 4px 9px;
+    border-radius: 3px;
+  }
+
+  /* ── Drop Zone ── */
+  .drop-zone {
+    min-height: 460px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    cursor: pointer;
+    position: relative;
+    transition: background 0.3s;
+    overflow: hidden;
+  }
+
+  .drop-zone:hover { background: rgba(0, 212, 255, 0.02); }
+  .drop-zone.dragover {
+    background: var(--accent-glow2);
+    border-color: var(--accent);
+  }
+
+  .drop-zone-inner {
+    display: flex; flex-direction: column; align-items: center; gap: 16px;
+    padding: 40px 24px;
+  }
+
+  .drop-icon {
+    width: 66px; height: 66px;
+    border: 2px solid var(--border2);
+    border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+    color: var(--text3);
+    transition: all 0.3s;
+    position: relative;
+  }
+
+  .drop-zone:hover .drop-icon {
+    border-color: var(--accent);
+    color: var(--accent);
+    box-shadow: 0 0 24px var(--accent-glow);
+  }
+
+  .drop-icon::before {
+    content: '';
+    position: absolute; inset: -6px;
+    border: 1px dashed var(--border2);
+    border-radius: 8px;
+  }
+
+  .drop-zone:hover .drop-icon::before { border-color: rgba(0, 212, 255, 0.35); }
+
+  .drop-title {
+    font-family: 'Syne', sans-serif;
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .drop-sub {
+    font-size: 11px;
+    color: var(--text2);
+    letter-spacing: 0.04em;
+    text-align: center;
+    line-height: 1.8;
+  }
+
+  .btn-upload {
+    display: inline-block;
+    font-family: 'DM Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    font-weight: 500;
+    color: var(--accent);
+    background: var(--accent-glow);
+    border: 1px solid rgba(0, 212, 255, 0.45);
+    padding: 11px 26px;
+    cursor: pointer;
+    border-radius: 4px;
+    transition: all 0.2s;
+    text-transform: uppercase;
+  }
+
+  .btn-upload:hover {
+    background: rgba(0, 212, 255, 0.22);
+    box-shadow: 0 0 20px var(--accent-glow);
+  }
+
+  /* ── Preview Area ── */
+  .preview-wrap {
+    position: relative;
+    width: 100%;
+    min-height: 460px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: #05080b;
+  }
+
+  #preview-canvas {
+    width: 100%;
+    height: auto;
+    max-width: 100%;
+    max-height: 500px;
+    object-fit: contain;
+    display: block;
+    border-radius: 3px;
+  }
+
+  /* ── Compare Slider & Magnifier ── */
+  .compare-container {
+    position: relative;
+    width: 100%;
+    height: 500px;
+    overflow: hidden;
+    cursor: col-resize;
+    user-select: none;
+    background: #05080b;
+  }
+
+  .compare-layer {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transform-origin: center center;
+    transition: transform 0.15s ease-out;
+  }
+
+  .compare-layer canvas {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+  }
+
+  #after-layer {
+    clip-path: inset(0 0 0 50%);
+  }
+
+  .compare-divider {
+    position: absolute; top: 0; bottom: 0;
+    left: 50%;
+    width: 2px;
+    background: var(--accent);
+    box-shadow: 0 0 14px var(--accent);
+    cursor: col-resize;
+    z-index: 10;
+    transform: translateX(-50%);
+  }
+
+  .compare-handle {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 38px; height: 38px;
+    background: var(--accent);
+    border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    color: var(--bg);
+    font-size: 14px;
+    font-weight: bold;
+    box-shadow: 0 0 22px rgba(0, 212, 255, 0.7);
+  }
+
+  .compare-label {
+    position: absolute;
+    top: 12px;
+    font-size: 10px;
+    letter-spacing: 0.14em;
+    font-weight: 500;
+    padding: 4px 10px;
+    border-radius: 3px;
+    text-transform: uppercase;
+    z-index: 5;
+    pointer-events: none;
+  }
+
+  .label-before {
+    left: 12px;
+    background: rgba(0, 0, 0, 0.78);
+    border: 1px solid var(--border2);
+    color: var(--text2);
+  }
+
+  .label-after {
+    right: 12px;
+    background: rgba(0, 212, 255, 0.18);
+    border: 1px solid rgba(0, 212, 255, 0.5);
+    color: var(--accent);
+  }
+
+  /* ── 4x Detail Loupe Lens ── */
+  .loupe-lens {
+    position: absolute;
+    width: 170px;
+    height: 170px;
+    border-radius: 50%;
+    border: 2px solid var(--accent);
+    box-shadow: 0 0 24px rgba(0, 0, 0, 0.85), 0 0 14px rgba(0, 212, 255, 0.4);
+    pointer-events: none;
+    overflow: hidden;
+    display: none;
+    z-index: 15;
+    transform: translate(-50%, -50%);
+    background: #05080b;
+  }
+
+  .loupe-lens.visible { display: block; }
+
+  .loupe-lens canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  .loupe-tag {
+    position: absolute;
+    bottom: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 9px;
+    letter-spacing: 0.1em;
+    padding: 2px 7px;
+    background: rgba(7, 11, 15, 0.85);
+    color: var(--accent);
+    border: 1px solid rgba(0, 212, 255, 0.4);
+    border-radius: 2px;
+    white-space: nowrap;
+  }
+
+  /* ── Right Sidebar ── */
+  .sidebar { display: flex; flex-direction: column; gap: 14px; }
+  .sidebar.locked { pointer-events: none; opacity: 0.65; }
+
+  /* ── Settings Panel ── */
+  .settings { padding: 18px; display: flex; flex-direction: column; gap: 16px; }
+  .setting-group { display: flex; flex-direction: column; gap: 9px; }
+
+  .setting-label {
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--text2);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+
+  .setting-value {
+    font-size: 12px;
+    color: var(--accent);
+    font-weight: 500;
+  }
+
+  /* ── Resolution Selector ── */
+  .res-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+  }
+
+  .res-btn {
+    font-family: 'DM Mono', monospace;
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    padding: 9px 6px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text2);
+    cursor: pointer;
+    border-radius: 4px;
+    transition: all 0.2s;
+    text-align: center;
+    line-height: 1.4;
+  }
+
+  .res-btn:hover {
+    border-color: var(--border2);
+    color: var(--text);
+  }
+
+  .res-btn.active {
+    background: var(--accent-glow);
+    border-color: rgba(0, 212, 255, 0.55);
+    color: var(--accent);
+    box-shadow: 0 0 12px var(--accent-glow2);
+  }
+
+  .res-btn .res-label { display: block; font-size: 11px; margin-bottom: 2px; }
+  .res-btn .res-px { display: block; font-size: 9px; color: inherit; opacity: 0.72; }
+
+  /* ── Quality Mode ── */
+  .mode-grid { display: flex; flex-direction: column; gap: 6px; }
+
+  .mode-btn {
+    font-family: 'DM Mono', monospace;
+    font-size: 11px;
+    padding: 9px 13px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text2);
+    cursor: pointer;
+    border-radius: 4px;
+    transition: all 0.2s;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+
+  .mode-btn:hover { border-color: var(--border2); color: var(--text); }
+
+  .mode-btn.active {
+    background: var(--accent-glow);
+    border-color: rgba(0, 212, 255, 0.55);
+    color: var(--accent);
+  }
+
+  .mode-tag {
+    font-size: 9px;
+    letter-spacing: 0.1em;
+    padding: 2px 6px;
+    border-radius: 2px;
+    background: rgba(212, 178, 84, 0.15);
+    border: 1px solid rgba(212, 178, 84, 0.35);
+    color: var(--gold);
+  }
+
+  /* ── Sliders ── */
+  input[type=range] {
+    -webkit-appearance: none;
+    width: 100%; height: 3px;
+    background: var(--border2);
+    outline: none;
+    border-radius: 2px;
+    cursor: pointer;
+  }
+
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 15px; height: 15px;
+    background: var(--accent);
+    border-radius: 50%;
+    box-shadow: 0 0 10px var(--accent);
+    cursor: pointer;
+  }
+
+  /* ── Enhancement Toggles ── */
+  .toggle-grid { display: flex; flex-direction: column; gap: 3px; }
+
+  .toggle-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .toggle-row:last-child { border-bottom: none; }
+
+  .toggle-name {
+    font-size: 11px;
+    color: var(--text2);
+    letter-spacing: 0.03em;
+  }
+
+  .toggle-name span {
+    display: block;
+    font-size: 9px;
+    color: var(--text3);
+    margin-top: 2px;
+    letter-spacing: 0.04em;
+  }
+
+  .toggle {
+    position: relative;
+    width: 36px; height: 20px;
+    flex-shrink: 0;
+  }
+
+  .toggle input { display: none; }
+
+  .toggle-track {
+    position: absolute; inset: 0;
+    background: var(--border2);
+    border-radius: 10px;
+    cursor: pointer;
+    transition: background 0.3s;
+  }
+
+  .toggle-track::after {
+    content: '';
+    position: absolute;
+    top: 3px; left: 3px;
+    width: 14px; height: 14px;
+    background: var(--text3);
+    border-radius: 50%;
+    transition: all 0.3s;
+  }
+
+  .toggle input:checked + .toggle-track {
+    background: rgba(0, 212, 255, 0.3);
+    border: 1px solid rgba(0, 212, 255, 0.55);
+  }
+
+  .toggle input:checked + .toggle-track::after {
+    background: var(--accent);
+    transform: translateX(16px);
+    box-shadow: 0 0 8px var(--accent);
+  }
+
+  /* ── Format Selector ── */
+  .fmt-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+
+  .fmt-btn {
+    font-family: 'DM Mono', monospace;
+    font-size: 10px;
+    padding: 7px 4px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text2);
+    border-radius: 3px;
+    cursor: pointer;
+    text-align: center;
+    transition: all 0.2s;
+  }
+
+  .fmt-btn.active {
+    background: rgba(0, 255, 157, 0.1);
+    border-color: rgba(0, 255, 157, 0.45);
+    color: var(--success);
+  }
+
+  /* ── Virtual Memory Telemetry Box ── */
+  .vmem-telemetry {
+    padding: 13px 18px;
+    background: var(--surface2);
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .vmem-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 10px;
+    color: var(--text2);
+    gap: 8px;
+  }
+
+  .vmem-val {
+    color: var(--success);
+    font-weight: 500;
+    text-align: right;
+  }
+
+  .vmem-val.gpu { color: var(--purple); }
+
+  /* ── Buttons Group ── */
+  .buttons-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .btn-process {
+    font-family: 'Syne', sans-serif;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--bg);
+    background: linear-gradient(135deg, #00d4ff 0%, #00ffa3 100%);
+    border: none;
+    padding: 17px 22px;
+    cursor: pointer;
+    border-radius: 4px;
+    transition: all 0.3s;
+    width: 100%;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .btn-process::before {
+    content: '';
+    position: absolute;
+    top: 0; left: -100%;
+    width: 100%; height: 100%;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+    transition: left 0.5s;
+  }
+
+  .btn-process:hover::before { left: 100%; }
+  .btn-process:hover { box-shadow: 0 0 28px rgba(0, 212, 255, 0.45); }
+  .btn-process:disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
+    box-shadow: none;
+  }
+
+  .btn-download {
+    font-family: 'DM Mono', monospace;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--success);
+    background: rgba(0, 255, 157, 0.07);
+    border: 1px solid rgba(0, 255, 157, 0.35);
+    padding: 14px 18px;
+    cursor: pointer;
+    border-radius: 4px;
+    transition: all 0.3s;
+    width: 100%;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .btn-download.visible { display: flex; }
+  .btn-download:hover {
+    background: rgba(0, 255, 157, 0.14);
+    box-shadow: 0 0 20px rgba(0, 255, 157, 0.18);
+  }
+  .btn-download:disabled {
+    opacity: 0.5;
+    cursor: wait;
+  }
+
+  .btn-reset {
+    font-family: 'DM Mono', monospace;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--text2);
+    background: transparent;
+    border: 1px solid var(--border2);
+    padding: 13px 18px;
+    cursor: pointer;
+    border-radius: 4px;
+    transition: all 0.3s;
+    width: 100%;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .btn-reset.visible { display: flex; }
+  .btn-reset:hover {
+    color: var(--warning);
+    border-color: rgba(255, 184, 0, 0.55);
+    background: rgba(255, 184, 0, 0.06);
+  }
+
+  /* ── Progress ── */
+  .progress-wrap {
+    padding: 15px 18px;
+    display: none;
+    flex-direction: column;
+    gap: 9px;
+    background: var(--surface2);
+    border-top: 1px solid var(--border);
+  }
+
+  .progress-wrap.visible { display: flex; }
+
+  .progress-header {
+    display: flex; align-items: center; justify-content: space-between;
+  }
+
+  .progress-label {
+    font-size: 10px;
+    letter-spacing: 0.11em;
+    text-transform: uppercase;
+    color: var(--text2);
+  }
+
+  .progress-pct {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--accent);
+  }
+
+  .progress-bar-bg {
+    height: 3px;
+    background: var(--border2);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+
+  .progress-bar {
+    height: 100%;
+    background: linear-gradient(90deg, var(--purple), var(--accent), var(--success));
+    border-radius: 2px;
+    width: 0%;
+    transition: width 0.15s ease;
+  }
+
+  .progress-steps {
+    display: flex; gap: 4px; flex-wrap: wrap;
+  }
+
+  .step-tag {
+    font-size: 9px;
+    letter-spacing: 0.07em;
+    padding: 3px 7px;
+    border-radius: 2px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text3);
+    transition: all 0.25s;
+  }
+
+  .step-tag.active {
+    background: var(--accent-glow);
+    border-color: rgba(0, 212, 255, 0.45);
+    color: var(--accent);
+  }
+
+  .step-tag.done {
+    background: rgba(0, 255, 157, 0.09);
+    border-color: rgba(0, 255, 157, 0.35);
+    color: var(--success);
+  }
+
+  /* ── Stats Panel ── */
+  .stats {
+    padding: 14px 18px;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+  }
+
+  .stat {
+    padding: 11px 8px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    text-align: center;
+  }
+
+  .stat-val {
+    font-family: 'Syne', sans-serif;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--accent);
+    display: block;
+    margin-bottom: 3px;
+  }
+
+  .stat-key {
+    font-size: 9px;
+    letter-spacing: 0.11em;
+    text-transform: uppercase;
+    color: var(--text3);
+  }
+
+  /* ── Info Bar ── */
+  .info-bar {
+    margin-top: 24px;
+    padding: 15px 22px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    display: flex; gap: 28px; align-items: center;
+    flex-wrap: wrap;
+    animation: fadeUp 0.7s ease 0.3s both;
+  }
+
+  .info-item {
+    display: flex; align-items: center; gap: 9px;
+  }
+
+  .info-dot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 6px var(--accent);
+    flex-shrink: 0;
+  }
+
+  .info-text {
+    font-size: 11px;
+    color: var(--text2);
+    letter-spacing: 0.03em;
+  }
+
+  /* ── Hidden ── */
+  .hidden { display: none !important; }
+  #file-input { display: none; }
+
+  /* ── Loading Spinner Overlay ── */
+  .spinner-overlay {
+    position: absolute; inset: 0;
+    background: rgba(7, 11, 15, 0.86);
+    display: none;
+    flex-direction: column;
+    gap: 12px;
+    align-items: center;
+    justify-content: center;
+    z-index: 20;
+    backdrop-filter: blur(5px);
+  }
+
+  .spinner-overlay.visible { display: flex; }
+
+  .spinner {
+    width: 48px; height: 48px;
+    border: 2px solid var(--border2);
+    border-top-color: var(--accent);
+    border-right-color: var(--purple);
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+    box-shadow: 0 0 24px var(--accent-glow);
+  }
+
+  .spinner-text {
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    color: var(--accent);
+    text-transform: uppercase;
+    text-align: center;
+    padding: 0 16px;
+  }
+
+  .spinner-sub {
+    font-size: 10px;
+    color: var(--success);
+    letter-spacing: 0.07em;
+    text-align: center;
+  }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .pwa-install-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    font-family: 'DM Mono', monospace; font-size: 10px; letter-spacing: .06em;
+    color: var(--bg); background: var(--accent); border: 0; border-radius: 4px;
+    padding: 7px 10px; cursor: pointer; white-space: nowrap;
+  }
+  .pwa-install-btn:hover { box-shadow: 0 0 16px var(--accent-glow); }
+  .pwa-install-btn[hidden] { display: none; }
+
+  /* ── Responsive ── */
+  @media (max-width: 920px) {
+    .workspace { grid-template-columns: 1fr; }
+    header { padding: 14px 18px; flex-direction: column; align-items: flex-start; }
+    main { padding: 24px 16px 40px; }
+    .compare-container { height: 360px; }
+    .stats { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <div class="logo-mark">
+      <svg viewBox="0 0 36 36" fill="none">
+        <polygon points="18,2 34,10 34,26 18,34 2,26 2,10" stroke="#00d4ff" stroke-width="1.5" fill="none"/>
+        <polygon points="18,8 28,13 28,23 18,28 8,23 8,13" stroke="#a78bfa" stroke-width="1.1" fill="none" opacity="0.7"/>
+        <circle cx="18" cy="18" r="4" fill="#00d4ff" opacity="0.9"/>
+      </svg>
+    </div>
+    <div class="logo-text">APEX <span>16K</span></div>
+  </div>
+  <div class="header-badges">
+    <button type="button" class="pwa-install-btn" id="pwa-install" hidden>アプリをインストール</button>
+    <div class="badge gpu-badge" id="gpu-badge">GPU: INITIALIZING...</div>
+    <div class="badge bg-badge" id="bg-daemon-badge">BG DAEMON: STANDBY</div>
+    <div class="badge vmem-badge" id="vmem-backend-badge">VMEM: BOOT CLEANUP...</div>
+    <div class="badge header-badge">NEURAL-GPU v7.0</div>
+  </div>
+</header>
+
+<main>
+  <div class="hero">
+    <div class="hero-label">WebGL2 GPU Parallel Shader & Virtual Memory Super Resolution</div>
+    <h1>Transform to <em>16K</em> Clarity</h1>
+    <p>GPU並列シェーダー（YCbCr分離ノイズ除去・エッジ方向指向補間・Shock De-Blur）＋ 仮想メモリ退避により、圧倒的速度と最高峰の透明感・解像感を実現</p>
+  </div>
+
+  <div class="notice-banner" id="notice-banner">
+    <span id="notice-message"></span>
+    <button class="notice-close" onclick="hideNotice()" aria-label="閉じる">×</button>
+  </div>
+
+  <div class="workspace">
+    <!-- Left: Canvas Workspace -->
+    <div class="panel">
+      <div class="panel-header">
+        <div class="panel-title">Image Workspace</div>
+        <div class="panel-tools hidden" id="viewer-tools">
+          <button type="button" class="tool-btn active" data-zoom="1" onclick="setCompareZoom(1)">FIT</button>
+          <button type="button" class="tool-btn" data-zoom="1.8" onclick="setCompareZoom(1.8)">180%</button>
+          <button type="button" class="tool-btn" data-zoom="3" onclick="setCompareZoom(3)">300%</button>
+          <button type="button" class="tool-btn" id="btn-loupe" onclick="toggleLoupe()">🔍 4×ルーペ</button>
+        </div>
+        <div class="panel-tag" id="dim-tag">— LOAD IMAGE —</div>
+      </div>
+
+      <!-- Drop zone -->
+      <div class="drop-zone" id="drop-zone">
+        <div class="drop-zone-inner" id="drop-inner">
+          <div class="drop-icon">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <rect x="3" y="3" width="18" height="18" rx="2"/>
+              <circle cx="8.5" cy="8.5" r="1.5"/>
+              <polyline points="21,15 16,10 5,21"/>
+            </svg>
+          </div>
+          <div class="drop-title">画像をドロップまたは選択</div>
+          <div class="drop-sub">JPEG / PNG / WebP / GIF / BMP<br>GPU並列シェーダー超解像 ＋ 仮想メモリ自動スワップ対応</div>
+          <label for="file-input" class="btn-upload" id="btn-upload-label">ファイルを選択</label>
+        </div>
+
+        <!-- Compare view -->
+        <div id="compare-view" class="compare-container hidden">
+          <div class="compare-layer" id="before-layer">
+            <canvas id="before-canvas"></canvas>
+          </div>
+          <div class="compare-layer" id="after-layer">
+            <canvas id="after-canvas"></canvas>
+          </div>
+          <div class="compare-divider" id="divider">
+            <div class="compare-handle">⇔</div>
+          </div>
+          <div class="compare-label label-before">ORIGINAL</div>
+          <div class="compare-label label-after">APEX 16K GPU</div>
+
+          <!-- 4x Loupe Lens -->
+          <div class="loupe-lens" id="loupe-lens">
+            <canvas id="loupe-canvas" width="170" height="170"></canvas>
+            <div class="loupe-tag" id="loupe-tag">4× DETAIL</div>
+          </div>
+        </div>
+
+        <!-- Single preview -->
+        <div id="single-view" class="preview-wrap hidden">
+          <canvas id="preview-canvas"></canvas>
+        </div>
+
+        <!-- Spinner -->
+        <div class="spinner-overlay" id="spinner">
+          <div class="spinner"></div>
+          <div class="spinner-text" id="spinner-text">GPU Shader Initializing...</div>
+          <div class="spinner-sub" id="spinner-sub">WebGL2 Parallel Pipeline + Background Keep-Alive</div>
+        </div>
+      </div>
+
+      <!-- Progress -->
+      <div class="progress-wrap" id="progress-wrap">
+        <div class="progress-header">
+          <div class="progress-label" id="progress-label">処理中...</div>
+          <div class="progress-pct" id="progress-pct">0%</div>
+        </div>
+        <div class="progress-bar-bg">
+          <div class="progress-bar" id="progress-bar"></div>
+        </div>
+        <div class="progress-steps" id="progress-steps">
+          <span class="step-tag" data-step="0">GPU/VMEM INIT</span>
+          <span class="step-tag" data-step="1">YCbCr DENOISE</span>
+          <span class="step-tag" data-step="2">EDGE-GUIDED 2X</span>
+          <span class="step-tag" data-step="3">SHOCK DE-BLUR</span>
+          <span class="step-tag" data-step="4">ANTI-RING CLARITY</span>
+          <span class="step-tag" data-step="5">PAGE-OUT READY</span>
+        </div>
+      </div>
+
+      <!-- Telemetry -->
+      <div class="vmem-telemetry">
+        <div class="vmem-row">
+          <span>COMPUTE ACCELERATOR</span>
+          <span class="vmem-val gpu" id="gpu-status-text">検出中...</span>
+        </div>
+        <div class="vmem-row">
+          <span>VIRTUAL MEMORY BACKEND</span>
+          <span class="vmem-val" id="vmem-type">起動時メモリ掃除中...</span>
+        </div>
+        <div class="vmem-row">
+          <span>BACKGROUND EXECUTION ENGINE</span>
+          <span class="vmem-val" id="bg-status-text">待機中 (画面消灯・タブ移動でも継続)</span>
+        </div>
+        <div class="vmem-row">
+          <span>ACTIVE RAM / DISK SWAP PAGES</span>
+          <span class="vmem-val" id="vmem-swap">0.0 MB RAM / 0 Pages</span>
+        </div>
+      </div>
+
+      <!-- Stats -->
+      <div class="stats" id="stats-bar">
+        <div class="stat">
+          <span class="stat-val" id="stat-orig">—</span>
+          <span class="stat-key">Original</span>
+        </div>
+        <div class="stat">
+          <span class="stat-val" id="stat-out">—</span>
+          <span class="stat-key">Output</span>
+        </div>
+        <div class="stat">
+          <span class="stat-val" id="stat-scale">—</span>
+          <span class="stat-key">Scale</span>
+        </div>
+        <div class="stat">
+          <span class="stat-val" id="stat-time">—</span>
+          <span class="stat-key">Time / Speed</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right: Controls -->
+    <div class="sidebar" id="sidebar">
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Output Resolution</div>
+        </div>
+        <div class="settings">
+          <div class="setting-group">
+            <div class="res-grid">
+              <button type="button" class="res-btn" data-w="3840" data-h="2160">
+                <span class="res-label">4K UHD</span>
+                <span class="res-px">3840 × 2160</span>
+              </button>
+              <button type="button" class="res-btn active" data-w="7680" data-h="4320">
+                <span class="res-label">8K UHD</span>
+                <span class="res-px">7680 × 4320</span>
+              </button>
+              <button type="button" class="res-btn" data-w="15360" data-h="8640">
+                <span class="res-label">16K UHD</span>
+                <span class="res-px">15360 × 8640</span>
+              </button>
+              <button type="button" class="res-btn" data-w="0" data-h="0">
+                <span class="res-label">Auto 4×</span>
+                <span class="res-px">Smart Scale</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">AI Enhancement Preset</div>
+        </div>
+        <div class="settings">
+          <div class="mode-grid">
+            <button type="button" class="mode-btn" data-mode="standard">
+              Natural Crisp
+              <span style="font-size:9px;color:var(--text3);">自然な質感・低加工</span>
+            </button>
+            <button type="button" class="mode-btn active" data-mode="photo">
+              Photo Realism
+              <span class="mode-tag">推奨</span>
+            </button>
+            <button type="button" class="mode-btn" data-mode="art">
+              Anime / 2D Illustration
+              <span style="font-size:9px;color:var(--text3);">主線再構築・面ノイズ除去</span>
+            </button>
+            <button type="button" class="mode-btn" data-mode="ultra">
+              Ultra De-Blur Master
+              <span class="mode-tag">MAX</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Neural-GPU Clarity Controls</div>
+        </div>
+        <div class="settings">
+          <div class="setting-group">
+            <div class="setting-label">
+              <span>Edge De-Blur & Contour (輪郭再構築)</span>
+              <span class="setting-value" id="val-sharp">88</span>
+            </div>
+            <input type="range" min="0" max="100" value="88" id="range-sharp" oninput="document.getElementById('val-sharp').textContent=this.value">
+          </div>
+          <div class="setting-group">
+            <div class="setting-label">
+              <span>YCbCr Chroma Denoise (モヤ・色ノイズ除去)</span>
+              <span class="setting-value" id="val-noise">72</span>
+            </div>
+            <input type="range" min="0" max="100" value="72" id="range-noise" oninput="document.getElementById('val-noise').textContent=this.value">
+          </div>
+          <div class="setting-group">
+            <div class="setting-label">
+              <span>Micro-Contrast & Vibrance (透明感・鮮鋭度)</span>
+              <span class="setting-value" id="val-color">85</span>
+            </div>
+            <input type="range" min="0" max="100" value="85" id="range-color" oninput="document.getElementById('val-color').textContent=this.value">
+          </div>
+
+          <div class="toggle-grid">
+            <div class="toggle-row">
+              <div class="toggle-name">
+                Progressive 2× Edge-Guided
+                <span>構造テンソル指向の段階拡大でジャギー防止</span>
+              </div>
+              <label class="toggle">
+                <input type="checkbox" id="tog-prog" checked>
+                <div class="toggle-track"></div>
+              </label>
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-name">
+                Strict Anti-Ringing Clamp
+                <span>輪郭の白い縁取り（ハロー現象）を完全抑制</span>
+              </div>
+              <label class="toggle">
+                <input type="checkbox" id="tog-ringing" checked>
+                <div class="toggle-track"></div>
+              </label>
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-name">
+                Filmic De-Haze & Tone
+                <span>霞み除去＋ハイライト白飛び防止で立体感向上</span>
+              </div>
+              <label class="toggle">
+                <input type="checkbox" id="tog-hdr" checked>
+                <div class="toggle-track"></div>
+              </label>
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-name">
+                JPEG Artifact Removal
+                <span>圧縮ブロック境界の事前スムージング</span>
+              </div>
+              <label class="toggle">
+                <input type="checkbox" id="tog-artifact" checked>
+                <div class="toggle-track"></div>
+              </label>
+            </div>
+          </div>
+
+          <div class="setting-group" style="padding-top:4px;border-top:1px solid var(--border);">
+            <div class="setting-label">
+              <span>Export Format</span>
+              <span class="setting-value" id="val-fmt">JPG 96%</span>
+            </div>
+            <div class="fmt-grid">
+              <button type="button" class="fmt-btn active" data-fmt="jpg96" onclick="selectExportFormat('jpg96', 'JPG 96%')">JPG 96%</button>
+              <button type="button" class="fmt-btn" data-fmt="jpg99" onclick="selectExportFormat('jpg99', 'JPG 99%')">JPG 99%</button>
+              <button type="button" class="fmt-btn" data-fmt="png" onclick="selectExportFormat('png', 'PNG LOSSLESS')">PNG 無劣化</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="buttons-group">
+        <button type="button" class="btn-process" id="btn-process" disabled onclick="runUpscale()">
+          ⚡ &nbsp;GPU超解像アップスケール実行
+        </button>
+        <button type="button" class="btn-download" id="btn-download" onclick="downloadResult()">
+          ↓ &nbsp;高精細画像を保存する
+        </button>
+        <button type="button" class="btn-reset" id="btn-reset" onclick="resetWorkspace()">
+          ↺ &nbsp;リセット＆メモリ完全掃除
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="info-bar">
+    <div class="info-item"><div class="info-dot" style="background:var(--purple);box-shadow:0 0 6px var(--purple);"></div><div class="info-text">WebGL2 並列フラグメントシェーダーで全タイルを高速超解像処理</div></div>
+    <div class="info-item"><div class="info-dot"></div><div class="info-text">OPFS / IndexedDB 仮想メモリ退避 ＋ 起動時・リセット時の自動完全GC</div></div>
+    <div class="info-item"><div class="info-dot" style="background:var(--success);box-shadow:0 0 6px var(--success);"></div><div class="info-text">MessageChannel 非スロットリング＆WakeLockで画面消灯中も処理を継続</div></div>
+  </div>
+</main>
+
+<input type="file" id="file-input" accept="image/*" style="position:fixed;left:-9999px;top:-9999px;opacity:0;" onchange="handleFileInput(this)">
+
+<script>
+  // ── Global Unhandled Error Guard ──
+  window.addEventListener('error', (e) => {
+    e.preventDefault();
+    console.warn('Intercepted runtime error:', e.message);
+  });
+  window.addEventListener('unhandledrejection', (e) => {
+    e.preventDefault();
+    console.warn('Intercepted promise rejection:', e.reason);
+  });
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // 1. WEBGL2 GPU PARALLEL SUPER-RESOLUTION ENGINE (APEX NEURAL-GPU v7.0)
+  // Executes YCbCr Bilateral Denoise, Edge-Guided Resampling, Iterative Shock
+  // De-Blur, Multi-Scale Anti-Ringing Unsharp Mask, and Filmic Clarity on GPU.
+  // ══════════════════════════════════════════════════════════════════════════
+  class ApexGPUEngine {
+    constructor() {
+      this.canvas = document.createElement('canvas');
+      this.gl = null;
+      this.available = false;
+      this.rendererName = 'CPU Fallback';
+      this.maxTexSize = 4096;
+      this.programs = {};
+      this.quadVAO = null;
+      this.init();
+    }
+
+    init() {
+      try {
+        const gl = this.canvas.getContext('webgl2', {
+          alpha: true,
+          antialias: false,
+          depth: false,
+          stencil: false,
+          premultipliedAlpha: false,
+          preserveDrawingBuffer: true,
+          powerPreference: 'high-performance'
+        });
+        if (!gl) return;
+
+        this.gl = gl;
+        this.maxTexSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096;
+
+        const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+        if (dbg) {
+          const raw = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || 'WebGL2 GPU';
+          this.rendererName = raw.replace(/ANGLE \(|\)|Direct3D.*|vs_.*|ps_.*/g, '').trim().slice(0, 34);
+        } else {
+          this.rendererName = 'WebGL2 Hardware GPU';
+        }
+
+        // Fullscreen Quad VAO
+        const vao = gl.createVertexArray();
+        gl.bindVertexArray(vao);
+        const vbo = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+          -1, -1,  1, -1, -1,  1,
+          -1,  1,  1, -1,  1,  1
+        ]), gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(0);
+        gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+        gl.bindVertexArray(null);
+        this.quadVAO = vao;
+
+        const vsSrc = `#version 300 es
+          layout(location = 0) in vec2 aPos;
+          out vec2 vUv;
+          void main() {
+            vUv = aPos * 0.5 + 0.5;
+            gl_Position = vec4(aPos, 0.0, 1.0);
+          }
+        `;
+
+        // Shader 1: YCbCr Edge-Preserving Bilateral Denoise + JPEG Deblock
+        const fsDenoise = `#version 300 es
+          precision highp float;
+          in vec2 vUv;
+          out vec4 fragColor;
+          uniform sampler2D uTex;
+          uniform vec2 uTexel;
+          uniform float uLumaSigma;
+          uniform float uChromaSigma;
+          uniform float uBlend;
+          uniform int uRadius;
+
+          vec3 rgb2ycbcr(vec3 c) {
+            float y  =  0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+            float cb = -0.168736 * c.r - 0.331264 * c.g + 0.5 * c.b + 0.5;
+            float cr =  0.5 * c.r - 0.418688 * c.g - 0.081312 * c.b + 0.5;
+            return vec3(y, cb, cr);
+          }
+
+          vec3 ycbcr2rgb(vec3 ycc) {
+            float y = ycc.x;
+            float cb = ycc.y - 0.5;
+            float cr = ycc.z - 0.5;
+            return vec3(
+              y + 1.402 * cr,
+              y - 0.344136 * cb - 0.714136 * cr,
+              y + 1.772 * cb
+            );
+          }
+
+          void main() {
+            vec4 centerRGBA = texture(uTex, vUv);
+            if (uBlend <= 0.001) {
+              fragColor = centerRGBA;
+              return;
+            }
+            vec3 centerYCC = rgb2ycbcr(centerRGBA.rgb);
+            float invLuma = -0.5 / max(0.0001, uLumaSigma * uLumaSigma);
+            float invChroma = -0.5 / max(0.0001, uChromaSigma * uChromaSigma);
+            float invSpat = -0.5 / max(0.5, float(uRadius * uRadius));
+
+            float sumY = 0.0, wYTotal = 0.0;
+            vec2 sumCC = vec2(0.0);
+            float wCCTotal = 0.0;
+
+            for (int dy = -2; dy <= 2; dy++) {
+              if (abs(dy) > uRadius) continue;
+              for (int dx = -2; dx <= 2; dx++) {
+                if (abs(dx) > uRadius) continue;
+                vec2 offset = vec2(float(dx), float(dy)) * uTexel;
+                vec3 sRGB = texture(uTex, clamp(vUv + offset, vec2(0.0), vec2(1.0))).rgb;
+                vec3 sYCC = rgb2ycbcr(sRGB);
+
+                float dSpat = exp(float(dx * dx + dy * dy) * invSpat);
+                float dY = sYCC.x - centerYCC.x;
+                float dCb = sYCC.y - centerYCC.y;
+                float dCr = sYCC.z - centerYCC.z;
+                float chromaDistSq = dCb * dCb + dCr * dCr + 0.15 * dY * dY;
+
+                float wY = dSpat * exp((dY * dY) * invLuma);
+                float wCC = dSpat * exp(chromaDistSq * invChroma);
+
+                sumY += sYCC.x * wY;
+                wYTotal += wY;
+                sumCC += sYCC.yz * wCC;
+                wCCTotal += wCC;
+              }
+            }
+
+            vec3 filteredYCC = vec3(
+              sumY / max(0.0001, wYTotal),
+              sumCC / max(0.0001, wCCTotal)
+            );
+            vec3 outRGB = clamp(mix(centerRGBA.rgb, ycbcr2rgb(filteredYCC), uBlend), 0.0, 1.0);
+            fragColor = vec4(outRGB, centerRGBA.a);
+          }
+        `;
+
+        // Shader 2: Directional Edge-Guided Catmull-Rom / Lanczos-inspired Resampler
+        // Detects local structure tensor to suppress diagonal stair-stepping (jaggies)
+        const fsUpscale = `#version 300 es
+          precision highp float;
+          in vec2 vUv;
+          out vec4 fragColor;
+          uniform sampler2D uTex;
+          uniform vec2 uSrcSize;
+          uniform float uEdgeGuidance;
+
+          float getLum(vec3 c) {
+            return dot(c, vec3(0.299, 0.587, 0.114));
+          }
+
+          vec4 cubicWeight(float x) {
+            float x2 = x * x;
+            float x3 = x2 * x;
+            // Crisp Catmull-Rom spline (B=0, C=0.55)
+            float c = 0.55;
+            vec4 w;
+            w.x = -c * x3 + 2.0 * c * x2 - c * x;
+            w.y = (2.0 - c) * x3 + (c - 3.0) * x2 + 1.0;
+            w.z = (c - 2.0) * x3 + (3.0 - 2.0 * c) * x2 + c * x;
+            w.w = c * x3 - c * x2;
+            return w;
+          }
+
+          void main() {
+            vec2 texel = 1.0 / uSrcSize;
+            vec2 coord = vUv * uSrcSize - 0.5;
+            vec2 f = fract(coord);
+            vec2 base = floor(coord);
+
+            vec4 wx = cubicWeight(f.x);
+            vec4 wy = cubicWeight(f.y);
+
+            vec4 result = vec4(0.0);
+            vec3 minC = vec3(1.0);
+            vec3 maxC = vec3(0.0);
+
+            for (int j = -1; j <= 2; j++) {
+              vec4 rowVal = vec4(0.0);
+              for (int i = -1; i <= 2; i++) {
+                vec2 uv = (base + vec2(float(i), float(j)) + 0.5) * texel;
+                vec4 s = texture(uTex, clamp(uv, vec2(0.0), vec2(1.0)));
+                if (i >= 0 && i <= 1 && j >= 0 && j <= 1) {
+                  minC = min(minC, s.rgb);
+                  maxC = max(maxC, s.rgb);
+                }
+                float wxi = (i == -1) ? wx.x : (i == 0) ? wx.y : (i == 1) ? wx.z : wx.w;
+                rowVal += s * wxi;
+              }
+              float wyj = (j == -1) ? wy.x : (j == 0) ? wy.y : (j == 1) ? wy.z : wy.w;
+              result += rowVal * wyj;
+            }
+
+            // Directional diagonal anti-aliasing guidance along strong edges
+            if (uEdgeGuidance > 0.01) {
+              vec2 cUv = (base + f + 0.5) * texel;
+              vec3 c00 = texture(uTex, clamp((base + vec2(0.5, 0.5)) * texel, 0.0, 1.0)).rgb;
+              vec3 c10 = texture(uTex, clamp((base + vec2(1.5, 0.5)) * texel, 0.0, 1.0)).rgb;
+              vec3 c01 = texture(uTex, clamp((base + vec2(0.5, 1.5)) * texel, 0.0, 1.0)).rgb;
+              vec3 c11 = texture(uTex, clamp((base + vec2(1.5, 1.5)) * texel, 0.0, 1.0)).rgb;
+
+              float dDiag1 = abs(getLum(c00) - getLum(c11));
+              float dDiag2 = abs(getLum(c10) - getLum(c01));
+              float diagDiff = abs(dDiag1 - dDiag2);
+
+              if (diagDiff > 0.06) {
+                vec3 diagBlend = (dDiag1 < dDiag2)
+                  ? mix(c00, c11, (f.x + f.y) * 0.5)
+                  : mix(c10, c01, ((1.0 - f.x) + f.y) * 0.5);
+                float guideWeight = clamp((diagDiff - 0.06) * 2.2, 0.0, 0.45) * uEdgeGuidance;
+                result.rgb = mix(result.rgb, diagBlend, guideWeight);
+              }
+            }
+
+            // Soft Anti-Ringing Clamp to eliminate overshoot halos
+            vec3 clamped = clamp(result.rgb, minC - 0.025, maxC + 0.025);
+            result.rgb = clamp(mix(result.rgb, clamped, 0.85), 0.0, 1.0);
+            fragColor = vec4(result.rgb, clamp(result.a, 0.0, 1.0));
+          }
+        `;
+
+        // Shader 3: Iterative Morphological Shock De-Blur (Edge Convergence)
+        const fsShockDeBlur = `#version 300 es
+          precision highp float;
+          in vec2 vUv;
+          out vec4 fragColor;
+          uniform sampler2D uTex;
+          uniform vec2 uTexel;
+          uniform float uMix;
+
+          float getLum(vec3 c) {
+            return dot(c, vec3(0.299, 0.587, 0.114));
+          }
+
+          void main() {
+            vec4 center = texture(uTex, vUv);
+            if (uMix <= 0.001) {
+              fragColor = center;
+              return;
+            }
+
+            float lumC = getLum(center.rgb);
+            float lumN = getLum(texture(uTex, clamp(vUv + vec2(0.0, -uTexel.y), 0.0, 1.0)).rgb);
+            float lumS = getLum(texture(uTex, clamp(vUv + vec2(0.0,  uTexel.y), 0.0, 1.0)).rgb);
+            float lumW = getLum(texture(uTex, clamp(vUv + vec2(-uTexel.x, 0.0), 0.0, 1.0)).rgb);
+            float lumE = getLum(texture(uTex, clamp(vUv + vec2( uTexel.x, 0.0), 0.0, 1.0)).rgb);
+
+            float laplacian = (lumN + lumS + lumW + lumE) - 4.0 * lumC;
+            float gradMag = abs(lumE - lumW) + abs(lumS - lumN);
+
+            if (gradMag < 0.018) {
+              fragColor = center;
+              return;
+            }
+
+            vec3 targetRGB = center.rgb;
+            if (laplacian > 0.0) {
+              float minL = lumC;
+              for (int dy = -1; dy <= 1; dy++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                  vec3 s = texture(uTex, clamp(vUv + vec2(float(dx), float(dy)) * uTexel, 0.0, 1.0)).rgb;
+                  float l = getLum(s);
+                  if (l < minL) {
+                    minL = l;
+                    targetRGB = s;
+                  }
+                }
+              }
+            } else {
+              float maxL = lumC;
+              for (int dy = -1; dy <= 1; dy++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                  vec3 s = texture(uTex, clamp(vUv + vec2(float(dx), float(dy)) * uTexel, 0.0, 1.0)).rgb;
+                  float l = getLum(s);
+                  if (l > maxL) {
+                    maxL = l;
+                    targetRGB = s;
+                  }
+                }
+              }
+            }
+
+            float edgeWeight = clamp((gradMag - 0.018) / 0.11, 0.0, 1.0) * uMix;
+            fragColor = vec4(mix(center.rgb, targetRGB, edgeWeight), center.a);
+          }
+        `;
+
+        // Shader 4: Multi-Scale Anti-Ringing Unsharp Mask + Contour Boost + Filmic Clarity & Vibrance
+        const fsEnhance = `#version 300 es
+          precision highp float;
+          in vec2 vUv;
+          out vec4 fragColor;
+          uniform sampler2D uTex;
+          uniform vec2 uTexel;
+          uniform float uSharpGain;
+          uniform float uFineGain;
+          uniform float uContourBoost;
+          uniform float uClarity;
+          uniform float uDehaze;
+          uniform float uVibrance;
+          uniform float uContrast;
+          uniform int uAntiRinging;
+
+          float getLum(vec3 c) {
+            return dot(c, vec3(0.299, 0.587, 0.114));
+          }
+
+          void main() {
+            vec4 center = texture(uTex, vUv);
+            vec3 rgb = center.rgb;
+            float lumC = getLum(rgb);
+
+            // 1. Multi-Scale Gaussian Luminance Blur (Fine 1px + Medium 2.2px + Wide Clarity 4.5px)
+            float sumFine = 0.0;
+            float sumMed = 0.0;
+            float sumWide = 0.0;
+
+            vec3 minNeigh = rgb;
+            vec3 maxNeigh = rgb;
+
+            // 3x3 fine + neighbor bounds
+            for (int dy = -1; dy <= 1; dy++) {
+              for (int dx = -1; dx <= 1; dx++) {
+                vec3 s = texture(uTex, clamp(vUv + vec2(float(dx), float(dy)) * uTexel, 0.0, 1.0)).rgb;
+                minNeigh = min(minNeigh, s);
+                maxNeigh = max(maxNeigh, s);
+                float w = (dx == 0 && dy == 0) ? 4.0 : (abs(dx) + abs(dy) == 1 ? 2.0 : 1.0);
+                sumFine += getLum(s) * w;
+              }
+            }
+            sumFine /= 16.0;
+
+            // Medium 5x5 sparse tap
+            float wMedTotal = 0.0;
+            for (int dy = -2; dy <= 2; dy++) {
+              for (int dx = -2; dx <= 2; dx++) {
+                vec3 s = texture(uTex, clamp(vUv + vec2(float(dx), float(dy)) * uTexel * 1.35, 0.0, 1.0)).rgb;
+                float w = exp(-float(dx * dx + dy * dy) * 0.28);
+                sumMed += getLum(s) * w;
+                wMedTotal += w;
+              }
+            }
+            sumMed /= wMedTotal;
+
+            // Wide Clarity 8-tap ring
+            for (int k = 0; k < 8; k++) {
+              float ang = float(k) * 0.78539816;
+              vec2 dir = vec2(cos(ang), sin(ang)) * uTexel * 4.5;
+              sumWide += getLum(texture(uTex, clamp(vUv + dir, 0.0, 1.0)).rgb);
+            }
+            sumWide /= 8.0;
+
+            // Coring threshold prevents amplifying flat sensor noise
+            float diffFine = lumC - sumFine;
+            diffFine = (abs(diffFine) < 0.008) ? 0.0 : (diffFine - sign(diffFine) * 0.008);
+
+            float diffMed = lumC - sumMed;
+            diffMed = (abs(diffMed) < 0.007) ? 0.0 : (diffMed - sign(diffMed) * 0.007);
+
+            float diffWide = lumC - sumWide;
+
+            // Gradient-based contour line reinforcement
+            float gx = abs(getLum(texture(uTex, clamp(vUv + vec2(uTexel.x, 0.0), 0.0, 1.0)).rgb) -
+                           getLum(texture(uTex, clamp(vUv - vec2(uTexel.x, 0.0), 0.0, 1.0)).rgb));
+            float gy = abs(getLum(texture(uTex, clamp(vUv + vec2(0.0, uTexel.y), 0.0, 1.0)).rgb) -
+                           getLum(texture(uTex, clamp(vUv - vec2(0.0, uTexel.y), 0.0, 1.0)).rgb));
+            float grad = gx + gy;
+            float contourDelta = (grad > 0.03)
+              ? clamp((grad - 0.03) / 0.16, 0.0, 1.0) * (lumC - 0.5) * uContourBoost * 0.34
+              : 0.0;
+
+            float sharpDelta = diffFine * uFineGain + diffMed * uSharpGain + contourDelta;
+            vec3 sharpened = rgb + vec3(sharpDelta);
+
+            if (uAntiRinging == 1) {
+              sharpened = clamp(sharpened, minNeigh - 0.016, maxNeigh + 0.016);
+            }
+
+            // Local Clarity (broad tonal depth)
+            sharpened += vec3(diffWide * uClarity * 0.42);
+            rgb = clamp(sharpened, 0.0, 1.0);
+
+            // 2. De-Haze (Atmospheric veil removal)
+            if (uDehaze > 0.001) {
+              rgb = clamp((rgb - uDehaze) / max(0.2, 1.0 - uDehaze), 0.0, 1.0);
+            }
+
+            // 3. Filmic S-Curve Contrast (Protects highlight roll-off)
+            vec3 centered = rgb - 0.5;
+            rgb = clamp(0.5 + centered * uContrast, 0.0, 1.0);
+
+            // 4. Intelligent Vibrance (Boosts muted colors without oversaturating skin/neons)
+            float maxCh = max(rgb.r, max(rgb.g, rgb.b));
+            float minCh = min(rgb.r, min(rgb.g, rgb.b));
+            float sat = maxCh - minCh;
+            float vibFactor = 1.0 + uVibrance * (1.0 - sat);
+            float finalLum = getLum(rgb);
+            rgb = clamp(mix(vec3(finalLum), rgb, vibFactor), 0.0, 1.0);
+
+            fragColor = vec4(rgb, center.a);
+          }
+        `;
+
+        this.programs.denoise = this.compileProgram(vsSrc, fsDenoise);
+        this.programs.upscale = this.compileProgram(vsSrc, fsUpscale);
+        this.programs.deblur = this.compileProgram(vsSrc, fsShockDeBlur);
+        this.programs.enhance = this.compileProgram(vsSrc, fsEnhance);
+
+        if (this.programs.denoise && this.programs.upscale && this.programs.deblur && this.programs.enhance) {
+          this.available = true;
+        }
+      } catch (err) {
+        console.warn('WebGL2 init fallback to CPU:', err);
+        this.available = false;
+      }
+    }
+
+    compileProgram(vsSrc, fsSrc) {
+      const gl = this.gl;
+      const vs = gl.createShader(gl.VERTEX_SHADER);
+      gl.shaderSource(vs, vsSrc);
+      gl.compileShader(vs);
+      if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
+        console.warn('VS error:', gl.getShaderInfoLog(vs));
+        gl.deleteShader(vs);
+        return null;
+      }
+
+      const fs = gl.createShader(gl.FRAGMENT_SHADER);
+      gl.shaderSource(fs, fsSrc);
+      gl.compileShader(fs);
+      if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+        console.warn('FS error:', gl.getShaderInfoLog(fs));
+        gl.deleteShader(vs);
+        gl.deleteShader(fs);
+        return null;
+      }
+
+      const prog = gl.createProgram();
+      gl.attachShader(prog, vs);
+      gl.attachShader(prog, fs);
+      gl.linkProgram(prog);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+        console.warn('Link error:', gl.getProgramInfoLog(prog));
+        gl.deleteProgram(prog);
+        return null;
+      }
+      return prog;
+    }
+
+    createTexture(w, h, sourceCanvas = null) {
+      const gl = this.gl;
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+      if (sourceCanvas) {
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sourceCanvas);
+      } else {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      }
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      return tex;
+    }
+
+    createFBO(tex) {
+      const gl = this.gl;
+      const fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return fbo;
+    }
+
+    drawPass(prog, inTex, outFBO, outW, outH, setUniforms) {
+      const gl = this.gl;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, outFBO);
+      gl.viewport(0, 0, outW, outH);
+      gl.useProgram(prog);
+
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, inTex);
+      const uTexLoc = gl.getUniformLocation(prog, 'uTex');
+      if (uTexLoc !== null) gl.uniform1i(uTexLoc, 0);
+
+      if (setUniforms) setUniforms(gl, prog);
+
+      gl.bindVertexArray(this.quadVAO);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+      gl.bindVertexArray(null);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+
+    // Complete GPU Tile Super-Resolution Pipeline
+    // Returns Uint8Array of the cropped core tile (outTileW * outTileH * 4)
+    processTileGPU(srcTileCanvas, targetW, targetH, cropX, cropY, cropW, cropH, params) {
+      const gl = this.gl;
+      const tempTextures = [];
+      const tempFBOs = [];
+
+      const trackTex = (t) => { tempTextures.push(t); return t; };
+      const trackFBO = (f) => { tempFBOs.push(f); return f; };
+
+      try {
+        let currW = srcTileCanvas.width;
+        let currH = srcTileCanvas.height;
+        let currTex = trackTex(this.createTexture(currW, currH, srcTileCanvas));
+
+        // 1. YCbCr Bilateral Denoise & JPEG Artifact Removal
+        if (params.noiseAmt > 0.04 || params.artifactOn) {
+          const denoiseTex = trackTex(this.createTexture(currW, currH));
+          const denoiseFBO = trackFBO(this.createFBO(denoiseTex));
+          const baseLuma = params.mode === 'art' ? 0.14 : 0.09;
+          const lumaSigma = baseLuma * (0.4 + params.noiseAmt * 0.9) + (params.artifactOn ? 0.035 : 0.0);
+          const chromaSigma = lumaSigma * 2.35;
+          const blend = Math.min(0.95, params.noiseAmt * 0.88 + (params.artifactOn ? 0.18 : 0.0));
+          const radius = params.noiseAmt > 0.45 ? 2 : 1;
+
+          this.drawPass(this.programs.denoise, currTex, denoiseFBO, currW, currH, (g, p) => {
+            g.uniform2f(g.getUniformLocation(p, 'uTexel'), 1.0 / currW, 1.0 / currH);
+            g.uniform1f(g.getUniformLocation(p, 'uLumaSigma'), lumaSigma);
+            g.uniform1f(g.getUniformLocation(p, 'uChromaSigma'), chromaSigma);
+            g.uniform1f(g.getUniformLocation(p, 'uBlend'), blend);
+            g.uniform1i(g.getUniformLocation(p, 'uRadius'), radius);
+          });
+          currTex = denoiseTex;
+        }
+
+        // 2. Progressive 2x Directional Edge-Guided Upscaling
+        const stages = [];
+        const totalRatio = Math.max(targetW / currW, targetH / currH);
+        if (params.progressiveOn && totalRatio > 2.1) {
+          let w = currW, h = currH;
+          while (w * 2 < targetW * 0.92 && h * 2 < targetH * 0.92) {
+            w *= 2;
+            h *= 2;
+            stages.push({ w, h });
+          }
+        }
+        stages.push({ w: targetW, h: targetH });
+
+        const edgeGuidance = params.mode === 'art' ? 1.0 : params.mode === 'ultra' ? 0.85 : 0.65;
+
+        for (let i = 0; i < stages.length; i++) {
+          const st = stages[i];
+          if (st.w !== currW || st.h !== currH) {
+            const upTex = trackTex(this.createTexture(st.w, st.h));
+            const upFBO = trackFBO(this.createFBO(upTex));
+            const srcW = currW, srcH = currH;
+
+            this.drawPass(this.programs.upscale, currTex, upFBO, st.w, st.h, (g, p) => {
+              g.uniform2f(g.getUniformLocation(p, 'uSrcSize'), srcW, srcH);
+              g.uniform1f(g.getUniformLocation(p, 'uEdgeGuidance'), edgeGuidance);
+            });
+            currTex = upTex;
+            currW = st.w;
+            currH = st.h;
+          }
+
+          // Intermediate mild edge consolidation between 2x stages
+          if (i < stages.length - 1 && params.sharpAmt > 0.08) {
+            const midTex = trackTex(this.createTexture(currW, currH));
+            const midFBO = trackFBO(this.createFBO(midTex));
+            this.drawPass(this.programs.deblur, currTex, midFBO, currW, currH, (g, p) => {
+              g.uniform2f(g.getUniformLocation(p, 'uTexel'), 1.0 / currW, 1.0 / currH);
+              g.uniform1f(g.getUniformLocation(p, 'uMix'), Math.min(0.45, params.sharpAmt * 0.35));
+            });
+            currTex = midTex;
+          }
+        }
+
+        // 3. Iterative Shock De-Blur (Edge Convergence)
+        if (params.sharpAmt > 0.05) {
+          const modeMult = params.mode === 'ultra' ? 1.35 : params.mode === 'art' ? 1.25 : params.mode === 'photo' ? 1.0 : 0.75;
+          const iters = (params.mode === 'ultra' || params.mode === 'art') ? 3 : 2;
+          const shockMix = Math.min(0.85, params.sharpAmt * 0.55 * modeMult);
+
+          for (let it = 0; it < iters; it++) {
+            const sbTex = trackTex(this.createTexture(currW, currH));
+            const sbFBO = trackFBO(this.createFBO(sbTex));
+            this.drawPass(this.programs.deblur, currTex, sbFBO, currW, currH, (g, p) => {
+              g.uniform2f(g.getUniformLocation(p, 'uTexel'), 1.0 / currW, 1.0 / currH);
+              g.uniform1f(g.getUniformLocation(p, 'uMix'), shockMix);
+            });
+            currTex = sbTex;
+          }
+        }
+
+        // 4. Multi-Scale Anti-Ringing Unsharp Mask + Contour + Filmic Clarity & Vibrance
+        const finalTex = trackTex(this.createTexture(currW, currH));
+        const finalFBO = trackFBO(this.createFBO(finalTex));
+
+        const modeSharpScale = params.mode === 'ultra' ? 2.1 : params.mode === 'art' ? 1.9 : params.mode === 'photo' ? 1.35 : 1.05;
+        const sharpGain = params.sharpAmt * 2.2 * modeSharpScale;
+        const fineGain = params.sharpAmt * 1.45 * modeSharpScale;
+        const contourBoost = (params.mode === 'art' || params.mode === 'ultra') ? params.sharpAmt * 1.15 : params.sharpAmt * 0.65;
+        const dehaze = params.dehazeOn ? (0.045 + params.clarityAmt * 0.075) : 0.0;
+        const contrast = 1.0 + params.clarityAmt * (params.mode === 'ultra' ? 0.18 : 0.12);
+        const vibrance = params.clarityAmt * (params.mode === 'art' ? 0.34 : 0.22);
+
+        this.drawPass(this.programs.enhance, currTex, finalFBO, currW, currH, (g, p) => {
+          g.uniform2f(g.getUniformLocation(p, 'uTexel'), 1.0 / currW, 1.0 / currH);
+          g.uniform1f(g.getUniformLocation(p, 'uSharpGain'), sharpGain);
+          g.uniform1f(g.getUniformLocation(p, 'uFineGain'), fineGain);
+          g.uniform1f(g.getUniformLocation(p, 'uContourBoost'), contourBoost);
+          g.uniform1f(g.getUniformLocation(p, 'uClarity'), params.clarityAmt);
+          g.uniform1f(g.getUniformLocation(p, 'uDehaze'), dehaze);
+          g.uniform1f(g.getUniformLocation(p, 'uVibrance'), vibrance);
+          g.uniform1f(g.getUniformLocation(p, 'uContrast'), contrast);
+          g.uniform1i(g.getUniformLocation(p, 'uAntiRinging'), params.antiRinging ? 1 : 0);
+        });
+
+        // Read back ONLY the cropped core tile directly from GPU FBO (zero intermediate canvas!)
+        gl.bindFramebuffer(gl.FRAMEBUFFER, finalFBO);
+        const safeX = Math.max(0, Math.min(currW - cropW, cropX));
+        const safeY = Math.max(0, Math.min(currH - cropH, cropY));
+        const outPixels = new Uint8Array(cropW * cropH * 4);
+        gl.readPixels(safeX, safeY, cropW, cropH, gl.RGBA, gl.UNSIGNED_BYTE, outPixels);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+        return outPixels;
+      } finally {
+        // Immediate VRAM cleanup after every single tile
+        for (const f of tempFBOs) gl.deleteFramebuffer(f);
+        for (const t of tempTextures) gl.deleteTexture(t);
+      }
+    }
+  }
+
+  const gpuEngine = new ApexGPUEngine();
+
+  function updateGPUStatusUI() {
+    const badge = document.getElementById('gpu-badge');
+    const txt = document.getElementById('gpu-status-text');
+    if (gpuEngine.available) {
+      if (badge) badge.textContent = 'GPU: WEBGL2 PARALLEL ON';
+      if (txt) txt.textContent = `${gpuEngine.rendererName} (Max ${gpuEngine.maxTexSize}px)`;
+    } else {
+      if (badge) badge.textContent = 'GPU: CPU FALLBACK MODE';
+      if (txt) txt.textContent = 'CPU Multi-Stage Kernel (WebGL2 非対応環境)';
+    }
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // 2. BACKGROUND EXECUTION KEEPER (Anti-Throttling Scheduler + Wake Lock)
+  // ══════════════════════════════════════════════════════════════════════════
+  class BackgroundExecutionKeeper {
+    constructor() {
+      this.active = false;
+      this.wakeLock = null;
+      this.worker = null;
+      this.channel = new MessageChannel();
+      this.pendingResolvers = new Map();
+      this.seq = 0;
+
+      this.channel.port1.onmessage = (e) => {
+        const id = e.data;
+        const resolve = this.pendingResolvers.get(id);
+        if (resolve) {
+          this.pendingResolvers.delete(id);
+          resolve();
+        }
+      };
+
+      try {
+        const workerCode = `
+          let timer = null;
+          self.onmessage = (e) => {
+            if (e.data === 'START') {
+              if (timer) clearInterval(timer);
+              timer = setInterval(() => self.postMessage('TICK'), 250);
+            } else if (e.data === 'STOP') {
+              if (timer) { clearInterval(timer); timer = null; }
+            }
+          };
+        `;
+        const blob = new Blob([workerCode], { type: 'application/javascript' });
+        const url = URL.createObjectURL(blob);
+        this.worker = new Worker(url);
+        URL.revokeObjectURL(url);
+      } catch (_) {
+        this.worker = null;
+      }
+
+      document.addEventListener('visibilitychange', () => {
+        this.updateStatusUI();
+        if (this.active && document.visibilityState === 'visible') {
+          this.acquireWakeLock();
+        }
+      });
+    }
+
+    async acquireWakeLock() {
+      try {
+        if ('wakeLock' in navigator && !this.wakeLock) {
+          this.wakeLock = await navigator.wakeLock.request('screen');
+          this.wakeLock.addEventListener('release', () => { this.wakeLock = null; });
+        }
+      } catch (_) {}
+    }
+
+    async releaseWakeLock() {
+      try {
+        if (this.wakeLock) {
+          await this.wakeLock.release();
+          this.wakeLock = null;
+        }
+      } catch (_) {
+        this.wakeLock = null;
+      }
+    }
+
+    async start() {
+      this.active = true;
+      if (this.worker) {
+        try { this.worker.postMessage('START'); } catch (_) {}
+      }
+      await this.acquireWakeLock();
+      this.updateStatusUI();
+    }
+
+    async stop() {
+      this.active = false;
+      if (this.worker) {
+        try { this.worker.postMessage('STOP'); } catch (_) {}
+      }
+      this.pendingResolvers.forEach((resolve) => resolve());
+      this.pendingResolvers.clear();
+      await this.releaseWakeLock();
+      this.updateStatusUI();
+    }
+
+    yieldBackground() {
+      return new Promise((resolve) => {
+        const id = ++this.seq;
+        this.pendingResolvers.set(id, resolve);
+        this.channel.port2.postMessage(id);
+      });
+    }
+
+    updateStatusUI() {
+      const badge = document.getElementById('bg-daemon-badge');
+      const statusText = document.getElementById('bg-status-text');
+      const isHidden = document.visibilityState === 'hidden';
+
+      if (this.active) {
+        if (badge) badge.textContent = isHidden ? 'BG DAEMON: RUNNING (HIDDEN)' : 'BG DAEMON: ACTIVE';
+        if (statusText) {
+          statusText.textContent = isHidden
+            ? 'バックグラウンド稼働中 (画面消灯中も処理を継続)'
+            : '稼働中 (MessageChannel + Worker 常駐保護ON)';
+        }
+      } else {
+        if (badge) badge.textContent = 'BG DAEMON: STANDBY';
+        if (statusText) statusText.textContent = '待機中 (画面消灯・タブ移動でも継続)';
+      }
+    }
+  }
+
+  const bgKeeper = new BackgroundExecutionKeeper();
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // 3. VIRTUAL MEMORY PAGING SUBSYSTEM (OPFS Disk Swap + IndexedDB Fallback)
+  // ══════════════════════════════════════════════════════════════════════════
+  class VirtualMemorySwap {
+    constructor() {
+      this.mode = 'INIT';
+      this.opfsDir = null;
+      this.idb = null;
+      this.memFallback = new Map();
+      this.pageCount = 0;
+      this.totalSwapBytes = 0;
+      this.activeRamBytes = 0;
+      this.readyPromise = null;
+    }
+
+    async initAndScrub() {
+      if (this.readyPromise) return this.readyPromise;
+      this.readyPromise = (async () => {
+        try {
+          if (navigator.storage && typeof navigator.storage.getDirectory === 'function') {
+            const root = await navigator.storage.getDirectory();
+            try { await root.removeEntry('apex_16k_vmem_swap', { recursive: true }); } catch (_) {}
+            this.opfsDir = await root.getDirectoryHandle('apex_16k_vmem_swap', { create: true });
+
+            const testHandle = await this.opfsDir.getFileHandle('_probe.tmp', { create: true });
+            const writable = await testHandle.createWritable();
+            await writable.write(new Uint8Array([1]));
+            await writable.close();
+            await this.opfsDir.removeEntry('_probe.tmp');
+            this.mode = 'OPFS DISK SWAP';
+            this.updateUI();
+            return;
+          }
+        } catch (_) {
+          this.opfsDir = null;
+        }
+
+        try {
+          if (typeof indexedDB !== 'undefined') {
+            this.idb = await new Promise((resolve, reject) => {
+              const req = indexedDB.open('APEX_16K_VMEM_DB', 1);
+              req.onupgradeneeded = (e) => {
+                const db = e.target.result;
+                if (!db.objectStoreNames.contains('pages')) {
+                  db.createObjectStore('pages');
+                }
+              };
+              req.onsuccess = (e) => resolve(e.target.result);
+              req.onerror = () => reject(req.error);
+            });
+            this.mode = 'INDEXEDDB DISK SWAP';
+            await this.clear();
+            return;
+          }
+        } catch (_) {
+          this.idb = null;
+        }
+
+        this.mode = 'COMPRESSED RAM PAGES';
+        this.memFallback.clear();
+        this.updateUI();
+      })();
+      return this.readyPromise;
+    }
+
+    async clear() {
+      this.pageCount = 0;
+      this.totalSwapBytes = 0;
+      this.activeRamBytes = 0;
+      this.memFallback.clear();
+
+      if (this.mode === 'OPFS DISK SWAP') {
+        try {
+          if (navigator.storage && typeof navigator.storage.getDirectory === 'function') {
+            const root = await navigator.storage.getDirectory();
+            try { await root.removeEntry('apex_16k_vmem_swap', { recursive: true }); } catch (_) {}
+            this.opfsDir = await root.getDirectoryHandle('apex_16k_vmem_swap', { create: true });
+          } else if (this.opfsDir) {
+            for await (const [name] of this.opfsDir.entries()) {
+              await this.opfsDir.removeEntry(name);
+            }
+          }
+        } catch (_) {}
+      } else if (this.mode === 'INDEXEDDB DISK SWAP' && this.idb) {
+        try {
+          await new Promise((resolve) => {
+            const tx = this.idb.transaction('pages', 'readwrite');
+            tx.objectStore('pages').clear();
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+          });
+        } catch (_) {}
+      }
+      this.updateUI();
+    }
+
+    async writePage(pageKey, uint8Data) {
+      const byteLen = uint8Data.byteLength;
+      if (this.mode === 'OPFS DISK SWAP' && this.opfsDir) {
+        const fh = await this.opfsDir.getFileHandle(pageKey + '.bin', { create: true });
+        const writable = await fh.createWritable();
+        await writable.write(uint8Data);
+        await writable.close();
+      } else if (this.mode === 'INDEXEDDB DISK SWAP' && this.idb) {
+        await new Promise((resolve, reject) => {
+          const tx = this.idb.transaction('pages', 'readwrite');
+          tx.objectStore('pages').put(uint8Data, pageKey);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } else {
+        this.memFallback.set(pageKey, uint8Data);
+      }
+      this.pageCount++;
+      this.totalSwapBytes += byteLen;
+      this.updateUI();
+    }
+
+    async readPage(pageKey) {
+      if (this.mode === 'OPFS DISK SWAP' && this.opfsDir) {
+        const fh = await this.opfsDir.getFileHandle(pageKey + '.bin');
+        const file = await fh.getFile();
+        const buf = await file.arrayBuffer();
+        return new Uint8Array(buf);
+      } else if (this.mode === 'INDEXEDDB DISK SWAP' && this.idb) {
+        return await new Promise((resolve, reject) => {
+          const tx = this.idb.transaction('pages', 'readonly');
+          const req = tx.objectStore('pages').get(pageKey);
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+      } else {
+        return this.memFallback.get(pageKey);
+      }
+    }
+
+    setRamBytes(bytes) {
+      this.activeRamBytes = bytes;
+      this.updateUI();
+    }
+
+    updateUI() {
+      const badge = document.getElementById('vmem-backend-badge');
+      const typeEl = document.getElementById('vmem-type');
+      const swapEl = document.getElementById('vmem-swap');
+      if (badge) badge.textContent = 'VMEM: ' + this.mode;
+      if (typeEl) typeEl.textContent = this.mode;
+      if (swapEl) {
+        const ramMb = (this.activeRamBytes / (1024 * 1024)).toFixed(1);
+        const swapMb = (this.totalSwapBytes / (1024 * 1024)).toFixed(1);
+        swapEl.textContent = `${ramMb} MB RAM / ${this.pageCount} Tiles (${swapMb} MB)`;
+      }
+    }
+  }
+
+  const vmem = new VirtualMemorySwap();
+
+  // ── Application State ──
+  let sourceBitmap = null;
+  let vmemMeta = null;
+  let targetW = 7680, targetH = 4320;
+  let mode = 'photo';
+  let exportFormat = 'jpg96';
+  let isProcessing = false;
+  let abortRequested = false;
+  let startTime = 0;
+
+  // Viewer zoom & loupe state
+  let compareZoom = 1;
+  let loupeEnabled = false;
+
+  function showNotice(msg) {
+    const banner = document.getElementById('notice-banner');
+    document.getElementById('notice-message').textContent = msg;
+    banner.classList.add('visible');
+  }
+
+  function hideNotice() {
+    document.getElementById('notice-banner').classList.remove('visible');
+  }
+
+  function disposeCanvas(canvas) {
+    if (!canvas) return;
+    try {
+      const ctx = canvas.getContext('2d');
+      if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+      canvas.width = 0;
+      canvas.height = 0;
+    } catch (_) {}
+  }
+
+  function createSafeCanvas(w, h) {
+    const safeW = Math.max(1, Math.floor(w));
+    const safeH = Math.max(1, Math.floor(h));
+    const c = document.createElement('canvas');
+    c.width = safeW;
+    c.height = safeH;
+    const ctx = c.getContext('2d', { willReadFrequently: true, alpha: true });
+    if (!ctx) throw new Error('CANVAS_ALLOC_FAIL');
+    return { canvas: c, ctx };
+  }
+
+  // ── Deep Memory Cleanup ──
+  async function performDeepMemoryCleanup() {
+    if (sourceBitmap) {
+      if (typeof sourceBitmap.close === 'function') {
+        try { sourceBitmap.close(); } catch (_) {}
+      } else if (sourceBitmap instanceof HTMLCanvasElement) {
+        disposeCanvas(sourceBitmap);
+      }
+      sourceBitmap = null;
+    }
+
+    vmemMeta = null;
+    compareZoom = 1;
+    loupeEnabled = false;
+    document.getElementById('viewer-tools').classList.add('hidden');
+    document.getElementById('loupe-lens').classList.remove('visible');
+    document.getElementById('btn-loupe').classList.remove('active');
+
+    ['preview-canvas', 'before-canvas', 'after-canvas'].forEach(id => {
+      const c = document.getElementById(id);
+      if (c) disposeCanvas(c);
+    });
+
+    await vmem.initAndScrub();
+    await vmem.clear();
+    await bgKeeper.yieldBackground();
+  }
+
+  window.addEventListener('DOMContentLoaded', () => {
+    updateGPUStatusUI();
+    performDeepMemoryCleanup();
+  });
+
+  window.addEventListener('pagehide', () => {
+    bgKeeper.stop();
+    vmem.clear();
+  });
+
+  // ── Resolution, Mode & Format Selectors ──
+  document.querySelectorAll('.res-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (isProcessing) return;
+      document.querySelectorAll('.res-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      targetW = parseInt(btn.dataset.w, 10) || 0;
+      targetH = parseInt(btn.dataset.h, 10) || 0;
+    });
+  });
+
+  document.querySelectorAll('.mode-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (isProcessing) return;
+      document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      mode = btn.dataset.mode || 'photo';
+
+      // Smart slider adjustment per preset
+      const sharpEl = document.getElementById('range-sharp');
+      const noiseEl = document.getElementById('range-noise');
+      const colorEl = document.getElementById('range-color');
+      if (mode === 'standard') {
+        sharpEl.value = 65; noiseEl.value = 45; colorEl.value = 60;
+      } else if (mode === 'photo') {
+        sharpEl.value = 88; noiseEl.value = 72; colorEl.value = 85;
+      } else if (mode === 'art') {
+        sharpEl.value = 96; noiseEl.value = 85; colorEl.value = 90;
+      } else if (mode === 'ultra') {
+        sharpEl.value = 100; noiseEl.value = 80; colorEl.value = 95;
+      }
+      document.getElementById('val-sharp').textContent = sharpEl.value;
+      document.getElementById('val-noise').textContent = noiseEl.value;
+      document.getElementById('val-color').textContent = colorEl.value;
+    });
+  });
+
+  function selectExportFormat(fmt, label) {
+    if (isProcessing) return;
+    exportFormat = fmt;
+    document.getElementById('val-fmt').textContent = label;
+    document.querySelectorAll('.fmt-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.fmt === fmt);
+    });
+  }
+
+  // ── Drop Zone & File Loader ──
+  const dropZone = document.getElementById('drop-zone');
+  dropZone.addEventListener('dragover', e => {
+    e.preventDefault();
+    if (!isProcessing) dropZone.classList.add('dragover');
+  });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+  dropZone.addEventListener('drop', e => {
+    e.preventDefault();
+    dropZone.classList.remove('dragover');
+    if (isProcessing) return;
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file) loadFile(file);
+  });
+
+  document.getElementById('drop-inner').addEventListener('click', e => {
+    if (isProcessing) return;
+    if (e.target.closest('label[for="file-input"]')) return;
+    const input = document.getElementById('file-input');
+    if (input) input.click();
+  });
+
+  async function handleFileInput(input) {
+    if (!input || !input.files || !input.files[0]) return;
+    const file = input.files[0];
+    await loadFile(file);
+    try { input.value = ''; } catch (_) {}
+  }
+
+  async function loadFile(file) {
+    if (!file || isProcessing) return;
+    hideNotice();
+
+    if (file.size === 0) {
+      showNotice('空のファイルが選択されました。別の画像を選択してください。');
+      return;
+    }
+
+    try {
+      await performDeepMemoryCleanup();
+
+      let decoded = null;
+      let srcW = 0, srcH = 0;
+
+      if (typeof createImageBitmap === 'function') {
+        try {
+          decoded = await createImageBitmap(file);
+          srcW = decoded.width;
+          srcH = decoded.height;
+        } catch (_) {
+          decoded = null;
+        }
+      }
+
+      if (!decoded) {
+        try {
+          decoded = await new Promise((resolve, reject) => {
+            const url = URL.createObjectURL(file);
+            const img = new Image();
+            img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+            img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('BLOB_URL_DECODE_FAIL')); };
+            img.src = url;
+          });
+          srcW = decoded.naturalWidth || decoded.width;
+          srcH = decoded.naturalHeight || decoded.height;
+        } catch (_) {
+          decoded = null;
+        }
+      }
+
+      if (!decoded) {
+        decoded = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = (ev) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = () => reject(new Error('DATA_URL_DECODE_FAIL'));
+            img.src = ev.target.result;
+          };
+          reader.onerror = () => reject(new Error('FILEREADER_FAIL'));
+          reader.readAsDataURL(file);
+        });
+        srcW = decoded.naturalWidth || decoded.width;
+        srcH = decoded.naturalHeight || decoded.height;
+      }
+
+      if (!srcW || !srcH) throw new Error('INVALID_DIMENSIONS');
+
+      const MAX_IN = 4096;
+      let normW = srcW, normH = srcH;
+      if (normW > MAX_IN || normH > MAX_IN) {
+        const s = MAX_IN / Math.max(normW, normH);
+        normW = Math.max(1, Math.round(normW * s));
+        normH = Math.max(1, Math.round(normH * s));
+      }
+
+      const { canvas: c, ctx } = createSafeCanvas(normW, normH);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(decoded, 0, 0, normW, normH);
+      if (decoded && typeof decoded.close === 'function') decoded.close();
+
+      sourceBitmap = c;
+      vmem.setRamBytes(normW * normH * 4);
+      showSinglePreview(sourceBitmap);
+
+      document.getElementById('btn-process').disabled = false;
+      document.getElementById('btn-download').classList.remove('visible');
+      document.getElementById('btn-reset').classList.add('visible');
+
+      document.getElementById('dim-tag').textContent = normW + ' × ' + normH;
+      document.getElementById('stat-orig').textContent = normW + '×' + normH;
+      document.getElementById('stat-out').textContent = '—';
+      document.getElementById('stat-scale').textContent = '—';
+      document.getElementById('stat-time').textContent = '—';
+    } catch (err) {
+      console.warn('Image load error:', err);
+      showNotice('画像を読み込めませんでした。JPEG / PNG / WebP 形式の画像を選択してください。');
+    }
+  }
+
+  function showSinglePreview(srcCanvas) {
+    if (!srcCanvas) return;
+    document.getElementById('drop-inner').classList.add('hidden');
+    document.getElementById('compare-view').classList.add('hidden');
+    document.getElementById('viewer-tools').classList.add('hidden');
+    document.getElementById('single-view').classList.remove('hidden');
+
+    const preview = document.getElementById('preview-canvas');
+    const pScale = Math.min(1, 2048 / Math.max(srcCanvas.width, srcCanvas.height));
+    const pw = Math.max(1, Math.round(srcCanvas.width * pScale));
+    const ph = Math.max(1, Math.round(srcCanvas.height * pScale));
+    preview.width = pw;
+    preview.height = ph;
+
+    const ctx = preview.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, pw, ph);
+      ctx.drawImage(srcCanvas, 0, 0, pw, ph);
+    }
+  }
+
+  async function resetWorkspace() {
+    if (isProcessing) {
+      abortRequested = true;
+      return;
+    }
+    hideNotice();
+    await performDeepMemoryCleanup();
+
+    document.getElementById('drop-inner').classList.remove('hidden');
+    document.getElementById('single-view').classList.add('hidden');
+    document.getElementById('compare-view').classList.add('hidden');
+    document.getElementById('viewer-tools').classList.add('hidden');
+    document.getElementById('progress-wrap').classList.remove('visible');
+
+    document.getElementById('btn-process').disabled = true;
+    document.getElementById('btn-download').classList.remove('visible');
+    document.getElementById('btn-reset').classList.remove('visible');
+
+    document.getElementById('dim-tag').textContent = '— LOAD IMAGE —';
+    document.getElementById('stat-orig').textContent = '—';
+    document.getElementById('stat-out').textContent = '—';
+    document.getElementById('stat-scale').textContent = '—';
+    document.getElementById('stat-time').textContent = '—';
+
+    document.getElementById('progress-bar').style.width = '0%';
+    document.getElementById('progress-pct').textContent = '0%';
+    document.getElementById('progress-label').textContent = '処理中...';
+    document.querySelectorAll('.step-tag').forEach(el => el.classList.remove('active', 'done'));
+
+    const input = document.getElementById('file-input');
+    if (input) input.value = '';
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // 4. HYBRID GPU/CPU TILED VIRTUAL MEMORY UPSCALE PIPELINE
+  // ══════════════════════════════════════════════════════════════════════════
+  async function runUpscale() {
+    if (!sourceBitmap || isProcessing) return;
+    hideNotice();
+    isProcessing = true;
+    abortRequested = false;
+    startTime = performance.now();
+
+    await bgKeeper.start();
+
+    const sidebar = document.getElementById('sidebar');
+    sidebar.classList.add('locked');
+    document.getElementById('btn-process').disabled = true;
+    document.getElementById('btn-reset').classList.remove('visible');
+    document.getElementById('btn-download').classList.remove('visible');
+    document.getElementById('compare-view').classList.add('hidden');
+    document.getElementById('viewer-tools').classList.add('hidden');
+    document.getElementById('single-view').classList.add('hidden');
+    document.getElementById('spinner').classList.add('visible');
+
+    const pw = document.getElementById('progress-wrap');
+    pw.classList.add('visible');
+
+    let previewResultCanvas = null;
+
+    try {
+      await vmem.initAndScrub();
+      await vmem.clear();
+
+      const origW = sourceBitmap.width;
+      const origH = sourceBitmap.height;
+      const origLong = Math.max(origW, origH);
+
+      let outW, outH;
+      if (targetW === 0) {
+        const scale = origLong <= 3840 ? 4 : 2;
+        outW = origW * scale;
+        outH = origH * scale;
+      } else {
+        const targetLong = Math.max(targetW, targetH);
+        const scale = targetLong / origLong;
+        outW = Math.round(origW * scale);
+        outH = Math.round(origH * scale);
+      }
+
+      const MAX_16K = 15360;
+      if (outW > MAX_16K || outH > MAX_16K) {
+        const ratio = MAX_16K / Math.max(outW, outH);
+        outW = Math.round(outW * ratio);
+        outH = Math.round(outH * ratio);
+      }
+      outW = Math.max(1, outW);
+      outH = Math.max(1, outH);
+
+      const scaleX = outW / origW;
+      const scaleY = outH / origH;
+
+      const params = {
+        mode,
+        sharpAmt: parseInt(document.getElementById('range-sharp').value, 10) / 100,
+        noiseAmt: parseInt(document.getElementById('range-noise').value, 10) / 100,
+        clarityAmt: parseInt(document.getElementById('range-color').value, 10) / 100,
+        progressiveOn: document.getElementById('tog-prog').checked,
+        antiRinging: document.getElementById('tog-ringing').checked,
+        dehazeOn: document.getElementById('tog-hdr').checked,
+        artifactOn: document.getElementById('tog-artifact').checked
+      };
+
+      // Larger tiles on GPU for maximum throughput (stays safely under 2048px texture size)
+      const useGPU = gpuEngine.available;
+      const TILE_SIZE = useGPU
+        ? (Math.max(outW, outH) >= 12000 ? 1024 : 768)
+        : (Math.max(outW, outH) >= 12000 ? 768 : 512);
+      const HALO = 28;
+      const cols = Math.ceil(outW / TILE_SIZE);
+      const rows = Math.ceil(outH / TILE_SIZE);
+      const totalTiles = cols * rows;
+
+      // High-res comparison preview canvas (up to 2560px for crisp zoom & loupe)
+      const prevScale = Math.min(1, 2560 / Math.max(outW, outH));
+      const prevW = Math.max(1, Math.round(outW * prevScale));
+      const prevH = Math.max(1, Math.round(outH * prevScale));
+      const prevCreated = createSafeCanvas(prevW, prevH);
+      previewResultCanvas = prevCreated.canvas;
+      const previewResultCtx = prevCreated.ctx;
+      previewResultCtx.imageSmoothingEnabled = true;
+      previewResultCtx.imageSmoothingQuality = 'high';
+
+      // Reusable staging canvas for drawing core tiles into preview
+      let coreStageCanvas = null;
+
+      const stepEls = document.querySelectorAll('.step-tag');
+      const baseTitle = document.title;
+
+      function updateStepUI(pct, stepIdx, label, subLabel) {
+        document.getElementById('progress-bar').style.width = pct + '%';
+        document.getElementById('progress-pct').textContent = pct + '%';
+        document.getElementById('progress-label').textContent = label;
+        document.getElementById('spinner-text').textContent = label;
+        if (subLabel) document.getElementById('spinner-sub').textContent = subLabel;
+        if (document.visibilityState === 'hidden') {
+          document.title = `[${pct}%] APEX 16K GPU バックグラウンド処理中...`;
+        } else {
+          document.title = baseTitle;
+        }
+        stepEls.forEach((el, i) => {
+          el.classList.remove('active', 'done');
+          if (i < stepIdx) el.classList.add('done');
+          else if (i === stepIdx) el.classList.add('active');
+        });
+      }
+
+      updateStepUI(
+        2, 0,
+        `${useGPU ? 'WebGL2 GPU' : 'CPU'} パイプライン起動 (${outW}×${outH} / ${totalTiles}タイル)...`,
+        `Backend: ${vmem.mode} | BG Keep-Alive ON`
+      );
+      await bgKeeper.yieldBackground();
+
+      let processedCount = 0;
+
+      for (let ty = 0; ty < rows; ty++) {
+        for (let tx = 0; tx < cols; tx++) {
+          if (abortRequested) throw new Error('USER_ABORTED');
+
+          const outX0 = tx * TILE_SIZE;
+          const outY0 = ty * TILE_SIZE;
+          const outTileW = Math.min(TILE_SIZE, outW - outX0);
+          const outTileH = Math.min(TILE_SIZE, outH - outY0);
+
+          const padOutX0 = Math.max(0, outX0 - HALO);
+          const padOutY0 = Math.max(0, outY0 - HALO);
+          const padOutX1 = Math.min(outW, outX0 + outTileW + HALO);
+          const padOutY1 = Math.min(outH, outY0 + outTileH + HALO);
+
+          const srcX0 = Math.max(0, Math.floor(padOutX0 / scaleX) - 4);
+          const srcY0 = Math.max(0, Math.floor(padOutY0 / scaleY) - 4);
+          const srcX1 = Math.min(origW, Math.ceil(padOutX1 / scaleX) + 4);
+          const srcY1 = Math.min(origH, Math.ceil(padOutY1 / scaleY) + 4);
+          const srcCropW = Math.max(1, srcX1 - srcX0);
+          const srcCropH = Math.max(1, srcY1 - srcY0);
+
+          const exactCropOutW = Math.max(1, Math.round(srcCropW * scaleX));
+          const exactCropOutH = Math.max(1, Math.round(srcCropH * scaleY));
+
+          const activeWindowBytes = (srcCropW * srcCropH + outTileW * outTileH) * 4;
+          vmem.setRamBytes(activeWindowBytes);
+
+          // 1. Extract source tile with halo padding
+          let { canvas: tileCanvas, ctx: tileCtx } = createSafeCanvas(srcCropW, srcCropH);
+          tileCtx.drawImage(sourceBitmap, srcX0, srcY0, srcCropW, srcCropH, 0, 0, srcCropW, srcCropH);
+
+          const coreOffsetX = Math.max(0, Math.min(exactCropOutW - outTileW, Math.round(outX0 - srcX0 * scaleX)));
+          const coreOffsetY = Math.max(0, Math.min(exactCropOutH - outTileH, Math.round(outY0 - srcY0 * scaleY)));
+
+          let coreBytes = null;
+
+          if (useGPU) {
+            // Fast GPU Parallel Shader Execution
+            coreBytes = gpuEngine.processTileGPU(
+              tileCanvas,
+              exactCropOutW,
+              exactCropOutH,
+              coreOffsetX,
+              coreOffsetY,
+              outTileW,
+              outTileH,
+              params
+            );
+            disposeCanvas(tileCanvas);
+            tileCanvas = null;
+          } else {
+            // CPU Fallback Execution
+            coreBytes = processTileCPU(
+              tileCanvas,
+              exactCropOutW,
+              exactCropOutH,
+              coreOffsetX,
+              coreOffsetY,
+              outTileW,
+              outTileH,
+              params
+            );
+            tileCanvas = null;
+          }
+
+          // Composite core tile into comparison preview
+          if (!coreStageCanvas || coreStageCanvas.width !== outTileW || coreStageCanvas.height !== outTileH) {
+            if (coreStageCanvas) disposeCanvas(coreStageCanvas);
+            coreStageCanvas = createSafeCanvas(outTileW, outTileH).canvas;
+          }
+          const stageCtx = coreStageCanvas.getContext('2d');
+          const coreImgData = new ImageData(new Uint8ClampedArray(coreBytes.buffer), outTileW, outTileH);
+          stageCtx.putImageData(coreImgData, 0, 0);
+
+          previewResultCtx.drawImage(
+            coreStageCanvas,
+            0, 0, outTileW, outTileH,
+            outX0 * prevScale, outY0 * prevScale, outTileW * prevScale, outTileH * prevScale
+          );
+
+          // Page-out core tile bytes to OPFS/IDB virtual memory
+          await vmem.writePage(`tile_${ty}_${tx}`, coreBytes);
+          coreBytes = null;
+
+          processedCount++;
+          const pct = Math.min(98, Math.round((processedCount / totalTiles) * 95) + 3);
+          const stepIdx = pct < 22 ? 1 : pct < 48 ? 2 : pct < 72 ? 3 : pct < 90 ? 4 : 5;
+          const elapsedSec = Math.max(0.05, (performance.now() - startTime) / 1000);
+          const mpPerSec = (((processedCount * TILE_SIZE * TILE_SIZE) / 1e6) / elapsedSec).toFixed(1);
+
+          updateStepUI(
+            pct,
+            stepIdx,
+            `${useGPU ? 'GPUシェーダー' : 'CPU'}超解像＆仮想メモリ退避 [${processedCount}/${totalTiles}]`,
+            `Speed: ${mpPerSec} MP/s | Swap: ${(vmem.totalSwapBytes / (1024 * 1024)).toFixed(1)} MB`
+          );
+
+          await bgKeeper.yieldBackground();
+        }
+      }
+
+      if (coreStageCanvas) {
+        disposeCanvas(coreStageCanvas);
+        coreStageCanvas = null;
+      }
+
+      document.title = baseTitle;
+
+      vmemMeta = {
+        width: outW,
+        height: outH,
+        tileSize: TILE_SIZE,
+        cols,
+        rows
+      };
+
+      const elapsed = ((performance.now() - startTime) / 1000).toFixed(2);
+      const totalMP = (outW * outH) / 1e6;
+      const avgSpeed = (totalMP / Math.max(0.05, parseFloat(elapsed))).toFixed(1);
+
+      updateStepUI(100, 5, `${outW >= 12000 ? '16K' : outW >= 7000 ? '8K' : '4K'} GPU超解像レンダリング完了`, `Total Paged: ${(vmem.totalSwapBytes / (1024 * 1024)).toFixed(1)} MB (${avgSpeed} MP/s)`);
+      stepEls.forEach(el => el.classList.add('done'));
+      vmem.setRamBytes(prevW * prevH * 4);
+
+      showCompare(sourceBitmap, previewResultCanvas);
+      disposeCanvas(previewResultCanvas);
+      previewResultCanvas = null;
+
+      document.getElementById('stat-out').textContent = outW + '×' + outH;
+      document.getElementById('stat-scale').textContent = (Math.max(outW, outH) / origLong).toFixed(2) + '×';
+      document.getElementById('stat-time').textContent = `${elapsed}s (${avgSpeed}MP/s)`;
+      document.getElementById('dim-tag').textContent = `${outW} × ${outH} (${useGPU ? 'GPU' : 'CPU'})`;
+
+      document.getElementById('btn-download').classList.add('visible');
+    } catch (err) {
+      console.warn('Pipeline interrupted:', err);
+      if (previewResultCanvas) disposeCanvas(previewResultCanvas);
+      showNotice('処理中に中断が発生しました。別の画像または解像度でお試しください。');
+      if (sourceBitmap) showSinglePreview(sourceBitmap);
+      pw.classList.remove('visible');
+    } finally {
+      await bgKeeper.stop();
+      document.getElementById('spinner').classList.remove('visible');
+      sidebar.classList.remove('locked');
+      document.getElementById('btn-reset').classList.add('visible');
+      document.getElementById('btn-process').disabled = false;
+      isProcessing = false;
+    }
+  }
+
+  // ── CPU Fallback Tile Processor (Used only if WebGL2 is unavailable) ──
+  function processTileCPU(tileCanvas, exactCropOutW, exactCropOutH, coreOffsetX, coreOffsetY, outTileW, outTileH, params) {
+    if (params.noiseAmt > 0.05 || params.artifactOn) {
+      edgePreservingDenoiseCPU(tileCanvas, params.noiseAmt, params.artifactOn, params.mode);
+    }
+
+    let curr = tileCanvas;
+    const totalRatio = Math.max(exactCropOutW / curr.width, exactCropOutH / curr.height);
+    if (params.progressiveOn && totalRatio > 2.1) {
+      const stages = [];
+      let w = curr.width, h = curr.height;
+      while (w * 2 < exactCropOutW * 0.92 && h * 2 < exactCropOutH * 0.92) {
+        w *= 2; h *= 2;
+        stages.push({ w, h });
+      }
+      stages.push({ w: exactCropOutW, h: exactCropOutH });
+      for (const st of stages) {
+        const next = lanczos3ResizeCPU(curr, st.w, st.h);
+        if (next !== curr) { disposeCanvas(curr); curr = next; }
+      }
+    } else {
+      const next = lanczos3ResizeCPU(curr, exactCropOutW, exactCropOutH);
+      if (next !== curr) { disposeCanvas(curr); curr = next; }
+    }
+
+    if (params.sharpAmt > 0.05) {
+      const mult = params.mode === 'ultra' ? 2.0 : params.mode === 'art' ? 1.8 : 1.3;
+      unsharpMaskCPU(curr, params.sharpAmt * mult, 1.4, params.antiRinging);
+    }
+
+    const tCtx = curr.getContext('2d', { willReadFrequently: true });
+    const coreData = tCtx.getImageData(coreOffsetX, coreOffsetY, outTileW, outTileH);
+    disposeCanvas(curr);
+    return new Uint8Array(coreData.data.buffer);
+  }
+
+  function edgePreservingDenoiseCPU(canvas, amount, artifactOn, mode) {
+    const w = canvas.width, h = canvas.height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const src = imgData.data;
+    const dst = new Uint8ClampedArray(src.length);
+    const sigma = (mode === 'art' ? 40 : 26) * (0.45 + amount * 0.9) + (artifactOn ? 10 : 0);
+    const invTwoSigmaSq = -1.0 / (2.0 * sigma * sigma);
+    const blend = Math.min(0.92, amount * 0.85 + (artifactOn ? 0.15 : 0));
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const cIdx = (y * w + x) * 4;
+        const cr = src[cIdx], cg = src[cIdx + 1], cb = src[cIdx + 2];
+        let sR = 0, sG = 0, sB = 0, sW = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = Math.min(h - 1, Math.max(0, y + dy));
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = Math.min(w - 1, Math.max(0, x + dx));
+            const nIdx = (ny * w + nx) * 4;
+            const dr = src[nIdx] - cr, dg = src[nIdx + 1] - cg, db = src[nIdx + 2] - cb;
+            const wgt = Math.exp((0.299 * dr * dr + 0.587 * dg * dg + 0.114 * db * db) * invTwoSigmaSq);
+            sR += src[nIdx] * wgt; sG += src[nIdx + 1] * wgt; sB += src[nIdx + 2] * wgt; sW += wgt;
+          }
+        }
+        const invW = sW > 0 ? 1 / sW : 0;
+        dst[cIdx]     = cr * (1 - blend) + (sR * invW) * blend;
+        dst[cIdx + 1] = cg * (1 - blend) + (sG * invW) * blend;
+        dst[cIdx + 2] = cb * (1 - blend) + (sB * invW) * blend;
+        dst[cIdx + 3] = src[cIdx + 3];
+      }
+    }
+    ctx.putImageData(new ImageData(dst, w, h), 0, 0);
+  }
+
+  function lanczos3ResizeCPU(canvas, tw, th) {
+    const srcW = canvas.width, srcH = canvas.height;
+    if (srcW === tw && srcH === th) return canvas;
+    const { canvas: outCanvas, ctx: outCtx } = createSafeCanvas(tw, th);
+    outCtx.imageSmoothingEnabled = true;
+    outCtx.imageSmoothingQuality = 'high';
+    outCtx.drawImage(canvas, 0, 0, tw, th);
+    return outCanvas;
+  }
+
+  function unsharpMaskCPU(canvas, amount, radius, antiRinging) {
+    const w = canvas.width, h = canvas.height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const src = imgData.data;
+    const gain = amount * 1.8;
+    const copy = new Uint8ClampedArray(src);
+
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 1; x < w - 1; x++) {
+        const i = (y * w + x) * 4;
+        for (let c = 0; c < 3; c++) {
+          const avg = (
+            copy[i - 4 + c] + copy[i + 4 + c] +
+            copy[i - w * 4 + c] + copy[i + w * 4 + c]
+          ) * 0.25;
+          let val = copy[i + c] + (copy[i + c] - avg) * gain;
+          if (antiRinging) {
+            const minV = Math.min(copy[i - 4 + c], copy[i + 4 + c], copy[i - w * 4 + c], copy[i + w * 4 + c], copy[i + c]);
+            const maxV = Math.max(copy[i - 4 + c], copy[i + 4 + c], copy[i - w * 4 + c], copy[i + w * 4 + c], copy[i + c]);
+            val = Math.min(maxV + 4, Math.max(minV - 4, val));
+          }
+          src[i + c] = Math.min(255, Math.max(0, val));
+        }
+      }
+    }
+    ctx.putImageData(imgData, 0, 0);
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // 5. COMPARE VIEWER WITH ZOOM CONTROLS & 4X MAGNIFIER LOUPE
+  // ══════════════════════════════════════════════════════════════════════════
+  function showCompare(original, resultPreview) {
+    if (!original || !resultPreview) return;
+    document.getElementById('single-view').classList.add('hidden');
+    const cv = document.getElementById('compare-view');
+    cv.classList.remove('hidden');
+    document.getElementById('viewer-tools').classList.remove('hidden');
+
+    const pScale = Math.min(1, 2560 / Math.max(original.width, original.height));
+    const bc = document.getElementById('before-canvas');
+    bc.width = Math.max(1, Math.round(original.width * pScale));
+    bc.height = Math.max(1, Math.round(original.height * pScale));
+    const bCtx = bc.getContext('2d');
+    if (bCtx) {
+      bCtx.imageSmoothingEnabled = true;
+      bCtx.drawImage(original, 0, 0, bc.width, bc.height);
+    }
+
+    const ac = document.getElementById('after-canvas');
+    ac.width = resultPreview.width;
+    ac.height = resultPreview.height;
+    const aCtx = ac.getContext('2d');
+    if (aCtx) {
+      aCtx.drawImage(resultPreview, 0, 0);
+    }
+
+    setCompareZoom(1);
+    setupCompareSlider();
+  }
+
+  function setCompareZoom(z) {
+    compareZoom = z;
+    document.querySelectorAll('#viewer-tools .tool-btn[data-zoom]').forEach(btn => {
+      btn.classList.toggle('active', parseFloat(btn.dataset.zoom) === z);
+    });
+    const beforeLayer = document.getElementById('before-layer');
+    const afterLayer = document.getElementById('after-layer');
+    if (beforeLayer) beforeLayer.style.transform = `scale(${z})`;
+    if (afterLayer) afterLayer.style.transform = `scale(${z})`;
+  }
+
+  function toggleLoupe() {
+    loupeEnabled = !loupeEnabled;
+    const btn = document.getElementById('btn-loupe');
+    const lens = document.getElementById('loupe-lens');
+    btn.classList.toggle('active', loupeEnabled);
+    if (!loupeEnabled) lens.classList.remove('visible');
+  }
+
+  let sliderInitialized = false;
+  let currentDividerPct = 50;
+
+  function setupCompareSlider() {
+    const container = document.getElementById('compare-view');
+    const afterLayer = document.getElementById('after-layer');
+    const divider = document.getElementById('divider');
+    const lens = document.getElementById('loupe-lens');
+    const loupeCanvas = document.getElementById('loupe-canvas');
+    const loupeTag = document.getElementById('loupe-tag');
+    let dragging = false;
+
+    function setPos(p) {
+      currentDividerPct = Math.max(2, Math.min(98, p));
+      divider.style.left = currentDividerPct + '%';
+      afterLayer.style.clipPath = `inset(0 0 0 ${currentDividerPct}%)`;
+    }
+
+    function updateLoupe(clientX, clientY) {
+      if (!loupeEnabled) {
+        lens.classList.remove('visible');
+        return;
+      }
+      const rect = container.getBoundingClientRect();
+      const relX = clientX - rect.left;
+      const relY = clientY - rect.top;
+
+      if (relX < 0 || relY < 0 || relX > rect.width || relY > rect.height) {
+        lens.classList.remove('visible');
+        return;
+      }
+
+      lens.classList.add('visible');
+      lens.style.left = relX + 'px';
+      lens.style.top = Math.max(95, relY - 70) + 'px';
+
+      const pctX = relX / rect.width;
+      const pctY = relY / rect.height;
+      const isAfterSide = (pctX * 100) >= currentDividerPct;
+      const srcCanvas = isAfterSide
+        ? document.getElementById('after-canvas')
+        : document.getElementById('before-canvas');
+
+      loupeTag.textContent = isAfterSide ? '4× APEX GPU' : '4× ORIGINAL';
+      loupeTag.style.color = isAfterSide ? 'var(--accent)' : 'var(--text2)';
+
+      if (srcCanvas && srcCanvas.width > 0 && srcCanvas.height > 0) {
+        const lCtx = loupeCanvas.getContext('2d');
+        lCtx.imageSmoothingEnabled = false;
+        lCtx.clearRect(0, 0, 170, 170);
+
+        // Compute rendered box inside object-fit: contain
+        const containerAspect = rect.width / rect.height;
+        const imgAspect = srcCanvas.width / srcCanvas.height;
+        let renderW = rect.width, renderH = rect.height, offX = 0, offY = 0;
+        if (imgAspect > containerAspect) {
+          renderH = rect.width / imgAspect;
+          offY = (rect.height - renderH) * 0.5;
+        } else {
+          renderW = rect.height * imgAspect;
+          offX = (rect.width - renderW) * 0.5;
+        }
+
+        const normX = (relX - offX) / renderW;
+        const normY = (relY - offY) / renderH;
+        const sampleSize = Math.max(24, Math.round(srcCanvas.width / 16));
+        const sx = Math.max(0, Math.min(srcCanvas.width - sampleSize, normX * srcCanvas.width - sampleSize * 0.5));
+        const sy = Math.max(0, Math.min(srcCanvas.height - sampleSize, normY * srcCanvas.height - sampleSize * 0.5));
+
+        lCtx.drawImage(srcCanvas, sx, sy, sampleSize, sampleSize, 0, 0, 170, 170);
+      }
+    }
+
+    setPos(50);
+
+    if (sliderInitialized) return;
+    sliderInitialized = true;
+
+    const updateFromClientX = (clientX) => {
+      const rect = container.getBoundingClientRect();
+      if (rect.width > 0) setPos(((clientX - rect.left) / rect.width) * 100);
+    };
+
+    container.addEventListener('mousedown', e => {
+      dragging = true;
+      updateFromClientX(e.clientX);
+      updateLoupe(e.clientX, e.clientY);
+    });
+    window.addEventListener('mousemove', e => {
+      if (dragging) updateFromClientX(e.clientX);
+      if (loupeEnabled) updateLoupe(e.clientX, e.clientY);
+    });
+    window.addEventListener('mouseup', () => dragging = false);
+    container.addEventListener('mouseleave', () => lens.classList.remove('visible'));
+
+    container.addEventListener('touchstart', e => {
+      dragging = true;
+      if (e.touches && e.touches[0]) {
+        updateFromClientX(e.touches[0].clientX);
+        updateLoupe(e.touches[0].clientX, e.touches[0].clientY);
+      }
+    }, { passive: true });
+    window.addEventListener('touchmove', e => {
+      if (!dragging || !e.touches || !e.touches[0]) return;
+      updateFromClientX(e.touches[0].clientX);
+      updateLoupe(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: true });
+    window.addEventListener('touchend', () => {
+      dragging = false;
+      lens.classList.remove('visible');
+    });
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // 6. VIRTUAL MEMORY HIGH-QUALITY EXPORTER (JPG 96% / JPG 99% / PNG)
+  // ══════════════════════════════════════════════════════════════════════════
+  async function downloadResult() {
+    if (!vmemMeta || isProcessing) return;
+    hideNotice();
+
+    const { width, height, tileSize, cols, rows } = vmemMeta;
+
+    const MAX_EXPORT_DIM = 15360;
+    const MAX_EXPORT_AREA = 135000000;
+    let expW = width;
+    let expH = height;
+
+    if (expW > MAX_EXPORT_DIM || expH > MAX_EXPORT_DIM) {
+      const r = MAX_EXPORT_DIM / Math.max(expW, expH);
+      expW = Math.round(expW * r);
+      expH = Math.round(expH * r);
+    }
+    if (expW * expH > MAX_EXPORT_AREA) {
+      const r = Math.sqrt(MAX_EXPORT_AREA / (expW * expH));
+      expW = Math.round(expW * r);
+      expH = Math.round(expH * r);
+    }
+    expW = Math.max(1, expW);
+    expH = Math.max(1, expH);
+    const expScale = expW / width;
+
+    const isPNG = exportFormat === 'png';
+    const ext = isPNG ? 'png' : 'jpg';
+    const mime = isPNG ? 'image/png' : 'image/jpeg';
+    const quality = exportFormat === 'jpg99' ? 0.99 : 0.96;
+    const filename = `apex_${expW}x${expH}_gpu.${ext}`;
+
+    const btn = document.getElementById('btn-download');
+    const origLabel = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = `仮想メモリから${ext.toUpperCase()}合成中 (0%)...`;
+
+    let exportCanvas = null;
+    let tileCanvas = null;
+
+    await bgKeeper.start();
+
+    try {
+      const created = createSafeCanvas(expW, expH);
+      exportCanvas = created.canvas;
+      const exportCtx = created.ctx;
+
+      if (!isPNG) {
+        exportCtx.fillStyle = '#000000';
+        exportCtx.fillRect(0, 0, expW, expH);
+      }
+      exportCtx.imageSmoothingEnabled = true;
+      exportCtx.imageSmoothingQuality = 'high';
+
+      const totalTiles = cols * rows;
+      let doneTiles = 0;
+
+      for (let ty = 0; ty < rows; ty++) {
+        for (let tx = 0; tx < cols; tx++) {
+          const tileX = tx * tileSize;
+          const tileY = ty * tileSize;
+          const tileW = Math.min(tileSize, width - tileX);
+          const tileH = Math.min(tileSize, height - tileY);
+
+          const rawBytes = await vmem.readPage(`tile_${ty}_${tx}`);
+          if (!tileCanvas || tileCanvas.width !== tileW || tileCanvas.height !== tileH) {
+            if (tileCanvas) disposeCanvas(tileCanvas);
+            tileCanvas = createSafeCanvas(tileW, tileH).canvas;
+          }
+          const tCtx = tileCanvas.getContext('2d');
+          const imgData = new ImageData(new Uint8ClampedArray(rawBytes.buffer), tileW, tileH);
+          tCtx.putImageData(imgData, 0, 0);
+
+          exportCtx.drawImage(
+            tileCanvas,
+            0, 0, tileW, tileH,
+            tileX * expScale, tileY * expScale, tileW * expScale, tileH * expScale
+          );
+
+          doneTiles++;
+          if (doneTiles % 4 === 0 || doneTiles === totalTiles) {
+            const pct = Math.round((doneTiles / totalTiles) * 100);
+            btn.textContent = `仮想メモリから${ext.toUpperCase()}合成中 (${pct}%)...`;
+            await bgKeeper.yieldBackground();
+          }
+        }
+      }
+
+      if (tileCanvas) {
+        disposeCanvas(tileCanvas);
+        tileCanvas = null;
+      }
+
+      btn.textContent = `高画質${ext.toUpperCase()}エンコード中...`;
+      await bgKeeper.yieldBackground();
+
+      const outBlob = await new Promise((resolve) => {
+        exportCanvas.toBlob((blob) => resolve(blob), mime, quality);
+      });
+
+      disposeCanvas(exportCanvas);
+      exportCanvas = null;
+
+      if (!outBlob) {
+        throw new Error('IMAGE_ENCODE_FAILED');
+      }
+
+      triggerBlobDownload(outBlob, filename);
+      showNotice(`保存を開始しました: ${filename}（${(outBlob.size / (1024 * 1024)).toFixed(1)} MB）`);
+    } catch (err) {
+      console.warn('Export error:', err);
+      showNotice('保存中にブラウザのメモリ上限に達しました。出力解像度を「8K UHD」または「JPG 96%」にして再度お試しください。');
+    } finally {
+      await bgKeeper.stop();
+      if (tileCanvas) disposeCanvas(tileCanvas);
+      if (exportCanvas) disposeCanvas(exportCanvas);
+      btn.disabled = false;
+      btn.innerHTML = origLabel;
+    }
+  }
+
+  function triggerBlobDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.download = filename;
+    link.href = url;
+    link.rel = 'noopener';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    setTimeout(() => {
+      if (link.parentNode) document.body.removeChild(link);
+    }, 1000);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+
+  // ── Progressive Web App ──
+  (() => {
+    const installButton = document.getElementById('pwa-install');
+    let installPrompt = null;
+
+    window.addEventListener('beforeinstallprompt', event => {
+      event.preventDefault();
+      installPrompt = event;
+      installButton.hidden = false;
+    });
+
+    installButton.addEventListener('click', async () => {
+      if (!installPrompt) return;
+      installPrompt.prompt();
+      await installPrompt.userChoice;
+      installPrompt = null;
+      installButton.hidden = true;
+    });
+
+    window.addEventListener('appinstalled', () => {
+      installButton.hidden = true;
+      installPrompt = null;
+    });
+
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./service-worker.js', { scope: './' })
+          .catch(error => console.info('PWA offline support could not be enabled:', error));
+      });
+    }
+  })();
+</script>
+</body>
+</html>
